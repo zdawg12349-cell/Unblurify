@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unblurify — AI Image Upscaler</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="bg-grid"></div>
+<header class="top">
+  <div class="brand">
+    <div class="logo"><span></span></div>
+    <div>
+      <h1>UNBLURIFY</h1>
+      <div class="sub">Neural super-resolution &middot; runs 100% on your device</div>
+    </div>
+  </div>
+  <div class="engine" id="engineBadge"><span class="dot"></span><span id="engineText">Starting engine…</span></div>
+</header>
+
+<main>
+  <!-- UPLOAD -->
+  <section id="screenUpload" class="screen active">
+    <div class="drop" id="drop">
+      <input type="file" id="fileInput" accept="image/*" hidden>
+      <div class="drop-icon">
+        <svg viewBox="0 0 64 64" width="72" height="72"><rect x="8" y="12" width="48" height="40" rx="6" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="24" cy="26" r="5" fill="currentColor"/><path d="M12 48l14-14 10 10 6-6 10 10" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></svg>
+      </div>
+      <h2>Drop an image here</h2>
+      <p>or <button class="link" id="browseBtn">choose a file</button> &middot; or paste with Ctrl+V</p>
+      <p class="hint">JPG, PNG, WEBP, GIF, BMP &mdash; nothing is uploaded anywhere, it all happens in this browser tab.</p>
+    </div>
+  </section>
+
+  <!-- WORKSPACE -->
+  <section id="screenWork" class="screen">
+    <div class="viewer-wrap">
+      <div class="viewer-toolbar">
+        <div class="chips" id="mapChips" hidden>
+          <span class="label">Scan maps:</span>
+          <button class="chip active" data-map="none">Off</button>
+          <button class="chip" data-map="edges">Edges</button>
+          <button class="chip" data-map="noise">Noise</button>
+          <button class="chip" data-map="text">Text</button>
+        </div>
+        <div class="chips" id="viewChips" hidden>
+          <button class="chip active" data-view="compare">Compare</button>
+          <button class="chip" data-view="after">After</button>
+          <button class="chip" data-view="before">Before</button>
+        </div>
+        <div class="spacer"></div>
+        <div class="zoom">
+          <button class="icon" id="zoomOut" title="Zoom out">−</button>
+          <span id="zoomLabel">Fit</span>
+          <button class="icon" id="zoomIn" title="Zoom in">+</button>
+          <button class="chip" id="zoomFit">Fit</button>
+          <button class="chip" id="zoom100">1:1</button>
+        </div>
+      </div>
+      <div class="viewer" id="viewer">
+        <div class="stage" id="stage">
+          <canvas id="cvBefore"></canvas>
+          <canvas id="cvAfter"></canvas>
+          <canvas id="cvOverlay"></canvas>
+          <div class="divider" id="divider" hidden><div class="knob">⟷</div><span class="tag l">BEFORE</span><span class="tag r">AFTER</span></div>
+        </div>
+        <div class="scanfx" id="scanfx" hidden><div class="beam"></div><div class="gridfx"></div></div>
+        <div class="viewer-info" id="viewerInfo"></div>
+      </div>
+    </div>
+
+    <aside class="panel" id="panel">
+      <!-- READY -->
+      <div class="phase" id="phaseReady">
+        <div class="card file-card">
+          <div class="file-name" id="fileName">image.jpg</div>
+          <div class="file-meta" id="fileMeta"></div>
+        </div>
+        <div class="card" id="textSummaryCard">
+          <div class="row between"><b>Text boxes</b><button class="btn small ghost" id="editTextBtn">Edit text</button></div>
+          <div class="muted" id="textSummary">No text boxes.</div>
+        </div>
+        <button class="btn huge" id="scanBtn"><span class="pulse"></span>SCAN IMAGE</button>
+        <button class="btn ghost" id="newImageBtn1">Use a different image</button>
+      </div>
+
+      <!-- TEXT EDIT -->
+      <div class="phase" id="phaseText">
+        <h3>Text helper</h3>
+        <p class="muted">Draw a box around each piece of text on the picture, then type exactly what it says.
+          Unblurify finds the matching font, size, colour and angle, erases the blurry letters and redraws them perfectly sharp.</p>
+        <p class="tip">Tip: use one box per line if the lines have different sizes or colours.</p>
+        <div id="boxList"></div>
+        <button class="btn" id="addTextBtn">＋ Add text</button>
+        <div class="draw-hint" id="drawHint" hidden>Click and drag on the picture to draw a box around the text.</div>
+        <div class="row gap">
+          <button class="btn primary grow" id="textDoneBtn">Done</button>
+        </div>
+      </div>
+
+      <!-- SCANNING -->
+      <div class="phase" id="phaseScan">
+        <h3>Deep scan</h3>
+        <ol class="stages" id="scanStages"></ol>
+        <div class="console" id="scanConsole"></div>
+      </div>
+
+      <!-- CHOOSE -->
+      <div class="phase" id="phaseChoose">
+        <div class="result-hero">
+          <div class="muted small">DETECTED RESOLUTION</div>
+          <div class="res-big" id="resBig">480p</div>
+          <div class="muted" id="resDims"></div>
+        </div>
+        <div class="metrics" id="metrics"></div>
+        <h4>Upgrade to</h4>
+        <div class="options" id="options"></div>
+        <details class="advanced" id="advanced">
+          <summary>Advanced settings</summary>
+          <label class="slider"><span>AI noise cleanup <b id="dnVal"></b></span><input type="range" id="dnRange" min="0" max="100"></label>
+          <label class="slider"><span>Edge refinement <b id="shVal"></b></span><input type="range" id="shRange" min="0" max="100" value="15"></label>
+          <label class="slider"><span>Fidelity lock (keep original colours) <b id="flVal"></b></span><input type="range" id="flRange" min="0" max="100" value="80"></label>
+          <label class="sel"><span>Blur rescue (for very blurry photos)</span><select id="rescueSel"><option value="off">Off</option><option value="auto">Auto (only when very blurry)</option><option value="on">On</option></select></label>
+          <label class="sel"><span>Engine</span><select id="engineSel"><option value="auto">Auto (GPU if possible)</option><option value="cpu">CPU only</option></select></label>
+          <label class="sel"><span>Save as</span><select id="fmtSel"><option value="png">PNG (lossless)</option><option value="jpeg">JPEG (smaller)</option></select></label>
+        </details>
+        <button class="btn huge" id="upgradeBtn" disabled>Choose a resolution</button>
+        <button class="btn ghost" id="backReadyBtn">Back</button>
+      </div>
+
+      <!-- UPGRADING -->
+      <div class="phase" id="phaseUpgrade">
+        <h3>Upgrading to <span id="upTarget"></span></h3>
+        <div class="bigprog"><div class="bar" id="upBar"></div><div class="pct" id="upPct">0%</div></div>
+        <div class="row between muted small"><span id="upElapsed">0:00 elapsed</span><span id="upEta">estimating…</span></div>
+        <ol class="stages" id="upStages"></ol>
+        <div class="console" id="upConsole"></div>
+        <button class="btn ghost" id="cancelBtn">Cancel</button>
+      </div>
+
+      <!-- DONE -->
+      <div class="phase" id="phaseDone">
+        <div class="result-hero ok">
+          <div class="muted small">UPGRADE COMPLETE</div>
+          <div class="res-big" id="doneRes"></div>
+          <div class="muted" id="doneDims"></div>
+        </div>
+        <div class="metrics" id="doneMetrics"></div>
+        <button class="btn huge" id="downloadBtn">⬇ Download</button>
+        <button class="btn" id="againBtn">Upgrade to a different resolution</button>
+        <button class="btn ghost" id="newImageBtn2">New image</button>
+        <p class="muted small" id="honestNote"></p>
+      </div>
+    </aside>
+  </section>
+</main>
+
+<!-- MODAL -->
+<div class="modal" id="modal" hidden>
+  <div class="modal-card">
+    <h3 id="modalTitle"></h3>
+    <p id="modalText"></p>
+    <div class="row gap end" id="modalBtns"></div>
+  </div>
+</div>
+
+<footer class="foot">Unblurify · AI model: Real-ESRGAN (BSD-3) · fonts: SIL OFL / Apache 2.0 · see LICENSES.txt</footer>
+
+<script src="js/weights.js"></script>
+<script src="js/fonts.js"></script>
+<script src="js/model.js"></script>
+<script src="js/resample.js"></script>
+<script src="js/engine-gl.js"></script>
+<script src="js/engine-cpu.js"></script>
+<script src="js/analyze.js"></script>
+<script src="js/refine.js"></script>
+<script src="js/text.js"></script>
+<script src="js/viewer.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+node_modules/
+dist/stage/
+__pycache__/
+*.pyc
