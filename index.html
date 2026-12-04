@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unblurify — AI image upscaler in your browser</title>
+<meta name="description" content="Unblurify upscales and unblurs images with a real neural network that runs 100% in your browser. Free, private, no upload.">
+<style>
+  :root { --bg:#070b14; --card:#111a2e; --line:#1f2b47; --text:#e6ecff; --muted:#8a97b8; --acc:#39d0ff; --acc2:#8b5cff; --ok:#3ef0a0; }
+  * { box-sizing: border-box; }
+  body { margin:0; color:var(--text); font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: radial-gradient(1200px 600px at 20% -10%, #15224a 0%, transparent 60%), radial-gradient(900px 500px at 110% 10%, #2a1650 0%, transparent 55%), var(--bg); }
+  a { color: var(--acc); }
+  .wrap { max-width: 1060px; margin: 0 auto; padding: 0 24px; }
+  nav { display:flex; align-items:center; justify-content:space-between; padding:18px 0; }
+  .brand { font-weight:900; letter-spacing:4px; font-size:22px; background:linear-gradient(90deg,var(--acc),var(--acc2)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  nav a { color: var(--muted); text-decoration:none; margin-left:20px; font-size:14px; }
+  .hero { text-align:center; padding:70px 0 50px; }
+  .hero h1 { font-size: clamp(36px, 6vw, 64px); margin:0 0 16px; line-height:1.05; }
+  .hero h1 span { background:linear-gradient(90deg,var(--acc),var(--acc2)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .hero p { color:var(--muted); font-size:19px; max-width:680px; margin:0 auto 34px; line-height:1.5; }
+  .btns { display:flex; gap:14px; justify-content:center; flex-wrap:wrap; }
+  .btn { display:inline-block; padding:16px 28px; border-radius:14px; font-weight:800; font-size:17px; text-decoration:none; letter-spacing:1px; }
+  .btn.main { background:linear-gradient(90deg,#0fa6e8,#7b4dff); color:#fff; box-shadow:0 10px 34px rgba(57,140,255,.4); }
+  .btn.alt { border:1px solid var(--line); color:var(--text); background:var(--card); }
+  .btn:hover { filter:brightness(1.12); }
+  .badges { margin-top:22px; color:var(--muted); font-size:13px; }
+  .badges b { color: var(--ok); }
+  h2 { font-size:28px; margin:70px 0 20px; text-align:center; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:16px; }
+  .card { background:rgba(17,26,46,.8); border:1px solid var(--line); border-radius:18px; padding:22px; }
+  .card .ic { font-size:28px; }
+  .card h3 { margin:10px 0 8px; font-size:18px; }
+  .card p { margin:0; color:var(--muted); line-height:1.5; font-size:14.5px; }
+  ol.steps { counter-reset:s; list-style:none; padding:0; display:grid; gap:12px; max-width:760px; margin:0 auto; }
+  ol.steps li { counter-increment:s; background:rgba(17,26,46,.8); border:1px solid var(--line); border-radius:14px; padding:14px 18px 14px 62px; position:relative; color:var(--muted); line-height:1.45; }
+  ol.steps li b { color: var(--text); }
+  ol.steps li::before { content:counter(s); position:absolute; left:16px; top:50%; transform:translateY(-50%); width:32px; height:32px; border-radius:50%; background:linear-gradient(135deg,var(--acc),var(--acc2)); color:#fff; font-weight:800; display:flex; align-items:center; justify-content:center; }
+  table { width:100%; border-collapse:collapse; background:rgba(17,26,46,.8); border:1px solid var(--line); border-radius:14px; overflow:hidden; font-size:14px; }
+  th, td { padding:11px 14px; text-align:left; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; }
+  td.good { color: var(--ok); font-weight:700; }
+  .note { color:var(--muted); text-align:center; font-size:13px; margin-top:10px; }
+  footer { text-align:center; color:#4f5d80; font-size:12px; padding:60px 0 30px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <div class="brand">UNBLURIFY</div>
+    <div><a href="#features">Features</a><a href="#how">How it works</a><a href="#results">Results</a><a href="dist/Unblurify.zip">Download</a></div>
+  </nav>
+
+  <section class="hero">
+    <h1>Make blurry pictures<br><span>sharp again.</span></h1>
+    <p>Unblurify upscales your images to 720p, 1080p, 1440p or 4K with a real neural network that runs entirely in your browser. It can even rebuild blurry text perfectly sharp.</p>
+    <div class="btns">
+      <a class="btn main" href="app/index.html">▶ OPEN UNBLURIFY</a>
+      <a class="btn alt" href="dist/Unblurify.zip">⬇ Download the zip</a>
+    </div>
+    <div class="badges"><b>●</b> Free &nbsp;·&nbsp; <b>●</b> Nothing is uploaded &nbsp;·&nbsp; <b>●</b> Works offline &nbsp;·&nbsp; <b>●</b> Uses your GPU</div>
+  </section>
+
+  <h2 id="features">What it can do</h2>
+  <div class="grid">
+    <div class="card"><div class="ic">🔍</div><h3>Deep scan</h3><p>Finds your picture's resolution, how sharp it really is, noise, JPEG quality, colours and text, then times your computer to estimate how long each upgrade takes.</p></div>
+    <div class="card"><div class="ic">🧠</div><h3>Real AI upscaling</h3><p>A 34-layer Real-ESRGAN network with 1.2 million learned weights creates 16 new pixels for every original pixel.</p></div>
+    <div class="card"><div class="ic">🔒</div><h3>Fidelity lock</h3><p>Shrinks the result back down, compares it with your original and fixes any colour or detail drift, so it still looks like <i>your</i> picture.</p></div>
+    <div class="card"><div class="ic">🔤</div><h3>Text helper</h3><p>Draw a box around blurry text and type what it says. Unblurify matches the font, size, colour and angle and redraws it razor-sharp.</p></div>
+    <div class="card"><div class="ic">↔️</div><h3>Before / after</h3><p>Drag a slider to compare and zoom right in, then download as PNG or JPEG.</p></div>
+    <div class="card"><div class="ic">💻</div><h3>Runs anywhere</h3><p>Uses your graphics card through WebGL2, or falls back to all your CPU cores. Nothing to install.</p></div>
+  </div>
+
+  <h2 id="how">How it works</h2>
+  <ol class="steps">
+    <li><b>Upload a picture.</b> Drag it in, choose a file or paste it.</li>
+    <li><b>Add text (optional).</b> Box any text and type what it says.</li>
+    <li><b>Scan.</b> The deep scan measures everything about the image.</li>
+    <li><b>Pick a resolution.</b> 720p, 1080p, 1440p, 4K, 5K, or exactly 2× / 4×.</li>
+    <li><b>Upgrade.</b> Watch the stages: pixel mapping, pixel inspection, AI tuning, neural reconstruction, resolution mapping, fidelity lock, edge refinement, text rebuild and final checks.</li>
+    <li><b>Compare & download.</b></li>
+  </ol>
+
+  <h2 id="results">Measured results</h2>
+  <table>
+    <tr><th>Test photo (shrunk 2×, then upscaled)</th><th>Detail restored: normal resize</th><th>Detail restored: Unblurify</th></tr>
+    <tr><td>Astronaut</td><td>79%</td><td class="good">93%</td></tr>
+    <tr><td>Cat</td><td>67%</td><td class="good">79%</td></tr>
+    <tr><td>Coffee</td><td>60%</td><td class="good">70%</td></tr>
+    <tr><td>Rocket</td><td>52%</td><td class="good">80%</td></tr>
+  </table>
+  <p class="note">AI upscaling makes pictures much sharper, but it can't recover detail the camera never captured. For unreadable text, use the text helper.</p>
+
+  <footer>
+    Unblurify · AI model: <a href="https://github.com/xinntao/Real-ESRGAN">Real-ESRGAN</a> (BSD-3-Clause) · Fonts: SIL OFL / Apache 2.0 · <a href="app/LICENSES.txt">Licences</a>
+  </footer>
+</div>
+</body>
+</html>
