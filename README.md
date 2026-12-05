@@ -29,6 +29,17 @@ An AI image upscaler / "unblur" app that runs completely in your browser. Nothin
 
 ## Measured quality
 
+**Tiny, compressed 320 × 240 webcam photo upscaled 6× to 1440p (1920 × 1440).** Edge blur radius measured on the result (smaller = sharper); "matches original" = the result shrunk back down vs the original (PSNR):
+
+| | Edge blur | Sharper than a normal resize | Matches original |
+|---|---|---|---|
+| Normal resize (Lanczos) | 2.77 px | 1× | – |
+| Ultra | 1.02 px | 2.71× | 38.1 dB |
+| Ultra + ✨ Unblur | **0.57 px** | **4.89×** | 36.3 dB |
+
+The old compact-network results on this photo looked painted, with a lumpy logo and the original's purple JPEG smudge fed back in; Ultra keeps the logo smooth and the light fidelity lock leaves the smudges out.
+
+
 **Soft, noisy 640 × 480 webcam photo upscaled to 4K (2880 × 2160).** This is the kind of picture v2 is tuned for. Edge blur radius is measured on the result (edge-spread analysis; smaller = sharper):
 
 | | edge blur | grain | face |
@@ -62,7 +73,7 @@ Text reconstruction test (text blurred and shrunk 3×, rebuilt at 3×; PSNR of t
 - `app/`: the app itself (plain HTML/CSS/JS, no build step, works from `file://`)
 - `tools/pack_weights.py`: converts the official `.pth` weights into `app/js/weights.js` (fp16, base64), no PyTorch needed
 - `tools/pack_nets.py`: converts the face networks (`.pth`) into `app/js/nets/*.js` (int8 / int4 / fp16, batch-norm folded, base64 chunks loaded on demand)
-- `app/js/netgl.js` / `netcpu.js`: a generic op-graph executor for WebGL2 (fp16 textures, MRT) and the CPU. `netdefs.js` holds the RetinaFace, BiSeNet and GFPGAN graphs. `tests/net_ref.js` and `tests/netgl_ref.js` check them against PyTorch (CPU: ~1e-6; GPU fp16: GFPGAN output within 0.4/255)
+- `app/js/netgl.js` / `netcpu.js`: a generic op-graph executor for WebGL2 (fp16 textures, MRT) and the CPU. `netdefs.js` holds the RetinaFace, BiSeNet, GFPGAN and RRDBNet (Ultra) graphs; `ultra.js` tiles the Ultra network over the picture. `tests/net_ref.js` and `tests/netgl_ref.js` check them against PyTorch (CPU: ~1e-6; GPU fp16: GFPGAN output within 0.4/255)
 - `tools/pack_fonts.py`: embeds the open-licence fonts into `app/js/fonts.js`
 - `tools/ref_infer.py`: NumPy reference implementation of the network, used to check the GPU/CPU engines (max difference: 1/255 on a single tile, 4/255 across a full tiled image)
 - `tools/metrics.py`: PSNR / SSIM / detail metrics

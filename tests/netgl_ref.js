@@ -38,7 +38,10 @@ const b64 = (n) => fs.readFileSync(path.join(REF, n + '.bin')).toString('base64'
     } else if (NET === 'bisenet') {
       ex.upload('x', { c: 3, h: 512, w: 512, data: R.bs_in });
       await ex.run(D.bisenet(T));
-      out.push(cmp('logits', ex.download('logits').data, R.bs_logits));
+      const L = ex.download('logits').data; out.push(cmp('logits', L, R.bs_logits));
+      const P = L.length / 19; let agree = 0, face = 0, fagree = 0;
+      for (let i = 0; i < P; i++) { let a = 0, b = 0; for (let c = 1; c < 19; c++) { if (L[c * P + i] > L[a * P + i]) a = c; if (R.bs_logits[c * P + i] > R.bs_logits[b * P + i]) b = c; } if (a === b) agree++; if (b !== 0) { face++; if (a === b) fagree++; } }
+      out.push('label agreement ' + (agree / P * 100).toFixed(2) + '% (non-background ' + (fagree / face * 100).toFixed(2) + '%)');
     } else if (NET === 'rrdb') {
       ex.upload('x', { c: 3, h: 64, w: 64, data: R.rr_in });
       await ex.run(D.rrdb(T));
