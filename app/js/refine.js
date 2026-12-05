@@ -106,6 +106,171 @@
   }
 
   /**
+   * Fidelity lock v2 (blur-aware). Compares the result, shrunk back to the original size, with the original - but only
+   * the smooth (low-frequency) part of the difference is fed back: colours, tones and shading are held to the original
+   * while its blur, noise and JPEG artefacts are NOT copied back (that is what made the old lock look fuzzy).
+   * weight: optional Float32Array(ow*oh) 0..1, how strongly each output pixel is locked (restored faces get less).
+   */
+  async function fidelityLock2(out, ow, oh, orig, w, h, strength, iterations, sig, weight, log) {
+    const n = w * h, N = ow * oh;
+    let res = out;
+    const a = toYCC(orig, n);
+    for (let it = 0; it < iterations; it++) {
+      const down = RS().resampleRGB(res, ow, oh, w, h, 'box');
+      const b = toYCC(down, n);
+      const cur = toYCC(res, N);
+      for (let c = 0; c < 3; c++) {
+        const r = new Float32Array(n);
+        for (let i = 0; i < n; i++) r[i] = a[c][i] - b[c][i];
+        const lf = RS().gaussPlane(r, w, h, sig[c]);
+        const up = RS().resamplePlane(lf, w, h, ow, oh, 'cubic');
+        const cc = cur[c];
+        if (weight) for (let i = 0; i < N; i++) cc[i] += strength * weight[i] * up[i];
+        else for (let i = 0; i < N; i++) cc[i] += strength * up[i];
+        await yieldNow();
+      }
+      res = fromYCC(cur, N);
+      if (log) log(it);
+      await yieldNow();
+    }
+    return res;
+  }
+
+  /** Box mean of radius r (window 2r+1) with mirrored borders, separable running sums. */
+  function boxMean(src, w, h, r) {
+    const tmp = new Float32Array(w * h), out = new Float32Array(w * h), k = 2 * r + 1;
+    const mir = (i, n) => (i < 0 ? -i - 1 : i >= n ? 2 * n - i - 1 : i);
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      let s = 0;
+      for (let i = -r; i <= r; i++) s += src[row + mir(i, w)];
+      for (let x = 0; x < w; x++) {
+        tmp[row + x] = s / k;
+        s += src[row + mir(x + r + 1, w)] - src[row + mir(x - r, w)];
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      let s = 0;
+      for (let i = -r; i <= r; i++) s += tmp[mir(i, h) * w + x];
+      for (let y = 0; y < h; y++) {
+        out[y * w + x] = s / k;
+        s += tmp[mir(y + r + 1, h) * w + x] - tmp[mir(y - r, h) * w + x];
+      }
+    }
+    return out;
+  }
+  /** Guided filter (He et al.): keeps the parts of p that follow the structure of guide I, smooths away the rest. */
+  function guidedFilter(p, I, w, h, r, eps) {
+    const n = w * h, Ip = new Float32Array(n), II = new Float32Array(n);
+    for (let i = 0; i < n; i++) { Ip[i] = I[i] * p[i]; II[i] = I[i] * I[i]; }
+    const mI = boxMean(I, w, h, r), mp = boxMean(p, w, h, r), cIp = boxMean(Ip, w, h, r), vI = boxMean(II, w, h, r);
+    const a = new Float32Array(n), b = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const v = vI[i] - mI[i] * mI[i]; a[i] = (cIp[i] - mI[i] * mp[i]) / (v + eps); b[i] = mp[i] - a[i] * mI[i]; }
+    const ma = boxMean(a, w, h, r), mb = boxMean(b, w, h, r), q = new Float32Array(n);
+    for (let i = 0; i < n; i++) q[i] = ma[i] * I[i] + mb[i];
+    return q;
+  }
+
+  /**
+   * Fidelity lock v3 (guided back-projection). The result is shrunk back to the original size and compared with the
+   * original. The difference holds two things: real detail the network smoothed away, and the noise / grain it
+   * correctly removed. A guided filter (guide = the shrunk result itself) keeps only the part of the difference that
+   * follows real image structure, so detail and colours come back but grain does not (the old lock fed everything
+   * back, which is what made results look fuzzy). weight: optional Float32Array(ow*oh) 0..1 per output pixel.
+   */
+  async function fidelityLockGuided(out, ow, oh, orig, w, h, strength, iterations, weight, log) {
+    const n = w * h, N = ow * oh;
+    let res = out;
+    for (let it = 0; it < iterations; it++) {
+      const down = RS().resampleRGB(res, ow, oh, w, h, 'box');
+      const guide = new Float32Array(n);
+      for (let i = 0; i < n; i++) guide[i] = 0.299 * down[i * 3] + 0.587 * down[i * 3 + 1] + 0.114 * down[i * 3 + 2];
+      for (let c = 0; c < 3; c++) {
+        const r = new Float32Array(n);
+        for (let i = 0; i < n; i++) r[i] = orig[i * 3 + c] - down[i * 3 + c];
+        const g = guidedFilter(r, guide, w, h, 2, 4e-4);
+        const lf = RS().gaussPlane(g, w, h, 0.6);
+        const up = RS().resamplePlane(lf, w, h, ow, oh, 'cubic');
+        if (weight) for (let i = 0; i < N; i++) res[i * 3 + c] += strength * weight[i] * up[i];
+        else for (let i = 0; i < N; i++) res[i * 3 + c] += strength * up[i];
+        await yieldNow();
+      }
+      for (let i = 0; i < res.length; i++) res[i] = res[i] < 0 ? 0 : res[i] > 1 ? 1 : res[i];
+      if (log) log(it);
+      await yieldNow();
+    }
+    return res;
+  }
+
+  /** Separable min / max filter of radius r (for halo clamping). */
+  function minMaxPlane(src, w, h, r) {
+    const tmin = new Float32Array(w * h), tmax = new Float32Array(w * h), mn = new Float32Array(w * h), mx = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        let lo = Infinity, hi = -Infinity;
+        for (let k = Math.max(0, x - r); k <= Math.min(w - 1, x + r); k++) { const v = src[row + k]; if (v < lo) lo = v; if (v > hi) hi = v; }
+        tmin[row + x] = lo; tmax[row + x] = hi;
+      }
+    }
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let lo = Infinity, hi = -Infinity;
+        for (let k = Math.max(0, y - r); k <= Math.min(h - 1, y + r); k++) { const i = k * w + x; if (tmin[i] < lo) lo = tmin[i]; if (tmax[i] > hi) hi = tmax[i]; }
+        mn[y * w + x] = lo; mx[y * w + x] = hi;
+      }
+    }
+    return { min: mn, max: mx };
+  }
+
+  /**
+   * Deep deblur: Richardson-Lucy deconvolution of the brightness channel with a Gaussian point-spread function of the
+   * measured blur radius (sigma, in output pixels). Every iteration re-blurs the estimate, compares it with the image
+   * and corrects it, which pulls smeared edges back together. Overshoot is clamped to the local min/max, so there are
+   * no halos; colour is left untouched. protect: optional Float32Array 0..1 of pixels to leave alone (restored faces).
+   * gate: [lo, hi] local-contrast thresholds; flat areas below lo are left as they are, structure above hi gets the
+   * full deconvolution (so noise in walls / sky is not amplified).
+   */
+  async function deblurRL(out, ow, oh, sigma, iterations, clampR, protect, progress, gate) {
+    if (sigma <= 0.05 || iterations <= 0) return out;
+    const gateLo = gate ? gate[0] : 0.008, gateHi = gate ? gate[1] : 0.035;
+    const N = ow * oh;
+    const ycc = toYCC(out, N);
+    const Y = ycc[0];
+    for (let i = 0; i < N; i++) Y[i] = Y[i] < 1e-4 ? 1e-4 : Y[i];
+    let est = Float32Array.from(Y);
+    for (let it = 0; it < iterations; it++) {
+      const bl = RS().gaussPlane(est, ow, oh, sigma);
+      for (let i = 0; i < N; i++) bl[i] = Y[i] / (bl[i] > 1e-4 ? bl[i] : 1e-4);
+      await yieldNow();
+      const corr = RS().gaussPlane(bl, ow, oh, sigma);
+      for (let i = 0; i < N; i++) { const v = est[i] * corr[i]; est[i] = v > 1.5 ? 1.5 : v; }
+      if (progress) progress((it + 1) / iterations);
+      await yieldNow();
+    }
+    const mm = minMaxPlane(Y, ow, oh, clampR);
+    // structure gate: deconvolve real edges and texture, leave flat areas (walls, sky, skin) alone so grain is not amplified
+    const r = Math.max(1, 1.5 * sigma);
+    const m1 = RS().gaussPlane(Y, ow, oh, r);
+    const sq = new Float32Array(N);
+    for (let i = 0; i < N; i++) sq[i] = Y[i] * Y[i];
+    const m2 = RS().gaussPlane(sq, ow, oh, r);
+    let gated = 0;
+    for (let i = 0; i < N; i++) {
+      let v = est[i];
+      v = v < mm.min[i] ? mm.min[i] : v > mm.max[i] ? mm.max[i] : v;
+      const sd = Math.sqrt(Math.max(0, m2[i] - m1[i] * m1[i]));
+      let g = (sd - gateLo) / (gateHi - gateLo);
+      g = g <= 0 ? 0 : g >= 1 ? 1 : g * g * (3 - 2 * g);
+      if (protect) g *= 1 - protect[i];
+      gated += g;
+      Y[i] = Y[i] + (v - Y[i]) * g;
+    }
+    deblurRL.lastCoverage = gated / N;
+    return fromYCC(ycc, N);
+  }
+
+  /**
    * Halo-free adaptive sharpening of luminance. Detail-weighted so flat areas (where noise lives) stay smooth;
    * overshoot is clamped to the local 3x3 min/max so edges never get bright/dark halos.
    */
@@ -152,5 +317,5 @@
     return s / (w * h);
   }
 
-  window.UnblurifyRefine = { toYCC: toYCC, fromYCC: fromYCC, inspectPixels: inspectPixels, consistency: consistency, fidelityLock: fidelityLock, sharpen: sharpen, sharpness: sharpness };
+  window.UnblurifyRefine = { toYCC: toYCC, fromYCC: fromYCC, inspectPixels: inspectPixels, consistency: consistency, fidelityLock: fidelityLock, fidelityLock2: fidelityLock2, fidelityLockGuided: fidelityLockGuided, guidedFilter: guidedFilter, boxMean: boxMean, deblurRL: deblurRL, minMaxPlane: minMaxPlane, sharpen: sharpen, sharpness: sharpness };
 })();

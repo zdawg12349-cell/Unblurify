@@ -46,6 +46,10 @@ const ENGINE = process.env.ENGINE || 'auto';
   console.log('scan console:\n' + await p.innerText('#scanConsole'));
   await p.click('#mapChips [data-map=edges]');
   await p.screenshot({ path: OUT + '/05_choose.png' });
+  if (await p.$eval('#mapChips', () => !!window.Unblurify.state.mapImgs.faces)) {
+    await p.click('#mapChips [data-map=faces]');
+    await p.screenshot({ path: OUT + '/05b_faces.png' });
+  }
   await p.click('#mapChips [data-map=none]');
   const opts = await p.$$eval('#options .opt', els => els.map(e => e.innerText.replace(/\n/g, ' | ')));
   console.log('options:', opts);

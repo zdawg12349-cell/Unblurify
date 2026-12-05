@@ -410,8 +410,85 @@
     ['Sharpness profiling', 'Measures real edge widths to find the true detail level'],
     ['Colour analysis', 'Tone range, colour cast, saturation'],
     ['Text detection', 'Looks for letter-like stroke patterns'],
-    ['Engine calibration', 'Picks AI settings and benchmarks this device']
+    ['Face analysis', 'Finds faces + 5 landmarks, maps skin, eyes, brows, lips and hair'],
+    ['Engine calibration', 'Builds the restoration plan and benchmarks this device']
   ];
+
+  const FACE_COLORS = { 1: [255, 170, 120], 2: [90, 200, 255], 3: [90, 200, 255], 4: [80, 255, 170], 5: [80, 255, 170], 6: [255, 255, 255],
+    7: [255, 120, 210], 8: [255, 120, 210], 10: [255, 225, 90], 11: [255, 70, 70], 12: [255, 60, 130], 13: [255, 60, 130], 17: [175, 125, 255] };
+  /** Faces scan map: parsed face regions, boxes and landmarks, drawn at overlay resolution. */
+  function drawFaceMap(faces) {
+    const k = overlayK(), W = state.img.w * k, H = state.img.h * k;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const id = g.createImageData(W, H), d = id.data;
+    for (const f of faces) {
+      if (!f.labels) continue;
+      const A = f.A, det = A[0] * A[4] - A[1] * A[3];
+      const Ai = [A[4] / det, -A[1] / det, (A[1] * A[5] - A[2] * A[4]) / det, -A[3] / det, A[0] / det, (A[2] * A[3] - A[0] * A[5]) / det];
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const [u, v] of [[0, 0], [512, 0], [0, 512], [512, 512]]) {
+        const x = Ai[0] * u + Ai[1] * v + Ai[2], y = Ai[3] * u + Ai[4] * v + Ai[5];
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      }
+      const ox0 = Math.max(0, Math.floor(x0 * k)), ox1 = Math.min(W - 1, Math.ceil(x1 * k)), oy0 = Math.max(0, Math.floor(y0 * k)), oy1 = Math.min(H - 1, Math.ceil(y1 * k));
+      for (let oy = oy0; oy <= oy1; oy++) for (let ox = ox0; ox <= ox1; ox++) {
+        const sx = (ox + 0.5) / k - 0.5, sy = (oy + 0.5) / k - 0.5;
+        const cx = Math.round(A[0] * sx + A[1] * sy + A[2]), cy = Math.round(A[3] * sx + A[4] * sy + A[5]);
+        if (cx < 0 || cy < 0 || cx > 511 || cy > 511) continue;
+        const col = FACE_COLORS[f.labels[cy * 512 + cx]];
+        if (!col) continue;
+        const o = (oy * W + ox) * 4;
+        d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 105;
+      }
+    }
+    g.putImageData(id, 0, 0);
+    faces.forEach((f, i) => {
+      const b = f.box;
+      g.lineWidth = Math.max(2, k); g.strokeStyle = '#39d0ff';
+      g.strokeRect(b[0] * k, b[1] * k, (b[2] - b[0]) * k, (b[3] - b[1]) * k);
+      g.fillStyle = '#ffcc4d';
+      for (const [x, y] of f.lm) { g.beginPath(); g.arc(x * k, y * k, Math.max(3, 1.6 * k), 0, Math.PI * 2); g.fill(); }
+      const fs = Math.max(14, Math.round(Math.max(W, H) / 48));
+      g.font = 'bold ' + fs + 'px sans-serif'; g.textBaseline = 'bottom';
+      const label = 'Face ' + (i + 1) + ' · ' + (Math.floor(f.score * 10000) / 100).toFixed(2) + '%';
+      const tw = g.measureText(label).width;
+      g.fillStyle = 'rgba(0,0,0,.65)'; g.fillRect(b[0] * k, b[1] * k - fs * 1.3, tw + fs * 0.6, fs * 1.3);
+      g.fillStyle = '#39d0ff'; g.fillText(label, b[0] * k + fs * 0.3, b[1] * k - fs * 0.15);
+    });
+    state.mapImgs.faces = c;
+  }
+
+  /** Scan step: find faces, then parse each one into regions (feeds the Faces map and the restoration plan). */
+  async function scanFaces(log) {
+    const F = window.UnblurifyFaces;
+    if (!F) return [];
+    const src = { data: state.img.rgb, w: state.img.w, h: state.img.h };
+    log('Loading face detector network (RetinaFace, MobileNet-0.25 backbone)');
+    let t0 = performance.now();
+    const cpu = $('engineSel').value === 'cpu';
+    const faces = await F.detect(src, { cpu: cpu });
+    log('Face detector: ' + faces.anchors.toLocaleString() + ' anchor boxes at 3 scales checked on a ' + faces.inputSize.join(' x ') + ' grid -> ' + faces.length + ' face' + (faces.length === 1 ? '' : 's') + ' (' + ((performance.now() - t0) / 1000).toFixed(1) + ' s)', faces.length ? 'hi' : '');
+    if (faces.rejected) log(faces.rejected + ' face-like pattern' + (faces.rejected > 1 ? 's' : '') + ' rejected (not a clear human face: low confidence or non-human proportions, e.g. an animal)');
+    const MAX_FACES = 12;
+    faces.forEach((f, i) => {
+      const tilt = Math.atan2(f.lm[1][1] - f.lm[0][1], f.lm[1][0] - f.lm[0][0]) * 180 / Math.PI;
+      log('Face ' + (i + 1) + ': ' + Math.round(f.box[2] - f.box[0]) + ' x ' + Math.round(f.box[3] - f.box[1]) + ' px, confidence ' + (f.score * 100).toFixed(2) + '%, eyes ' + f.eyeDist.toFixed(1) + ' px apart, tilt ' + tilt.toFixed(1) + '°');
+      if (i >= MAX_FACES) f.skip = true;
+    });
+    if (faces.length > MAX_FACES) log('Only the ' + MAX_FACES + ' largest faces will be rebuilt', 'warn');
+    const nParse = Math.min(faces.length, 6);
+    for (let i = 0; i < nParse; i++) {
+      t0 = performance.now();
+      const a = await F.analyzeFace(src, faces[i], { cpu: cpu });
+      faces[i].labels = a.labels; faces[i].A = a.A; faces[i].regions = a.regions;
+      const parts = Object.keys(a.regions).map((r) => r + ' ' + Math.round(a.regions[r] * 100) + '%');
+      log('Face ' + (i + 1) + ' parsed (BiSeNet, 19 classes): ' + parts.join(', ') + ' (' + ((performance.now() - t0) / 1000).toFixed(1) + ' s)');
+    }
+    if (F.executor().clearPool) F.executor().clearPool();
+    if (faces.length) drawFaceMap(faces); else delete state.mapImgs.faces;
+    return faces;
+  }
 
   async function runScan() {
     if (state.busy) return;
@@ -433,6 +510,7 @@
           state.mapImgs[name] = c;
           $('mapChips').hidden = false;
         },
+        faces: scanFaces,
         benchmark: async () => {
           const s = engine.kind === 'gpu' ? 128 : 40;
           const bw = Math.min(s, state.img.w), bh = Math.min(s, state.img.h);
@@ -472,7 +550,10 @@
     return f > 0.97 ? 1 : f;
   }
 
-  function estimateSeconds(opt) {
+  function activeFaces() { return $('faceSel').value === 'off' || !state.scan ? [] : (state.scan.faces || []).filter((f) => !f.skip); }
+  function deblurIterations() { return Math.round(20 * +$('dbRange').value / 100); }
+  /** Time plan of an upgrade, in seconds per phase. */
+  function planSeconds(opt) {
     const s = state.scan;
     if (!s || !s.speed) return null;
     const engine = getEngine();
@@ -480,8 +561,22 @@
     const tiles = window.UnblurifyGL.planTiles(pw, ph, engine.coreFor(opt.w / pw), window.UnblurifyGL.MARGIN, opt.w / pw, opt.h / ph, { w: opt.w, h: opt.h });
     const work = tiles.reduce((a, t) => a + t.tw * t.th, 0);
     let speed = engine.kind === s.engineKind ? s.speed : s.speed / (engine.kind === 'cpu' ? 20 : 0.05);
-    if (engine.kind === 'cpu') speed *= Math.min(engine.threads || 1, tiles.length) * 0.85; // tiles run in parallel workers
-    return work / speed + opt.w * opt.h * 1.6e-6 + state.boxes.length * 2 + 1;
+    const nnSpeed = engine.kind === 'cpu' ? speed * Math.min(engine.threads || 1, tiles.length) * 0.85 : speed; // CPU tiles run in parallel workers
+    const N = opt.w * opt.h;
+    const faces = activeFaces();
+    let face = 0;
+    for (const fc of faces) {
+      // GFPGAN + BiSeNet ~ 210k network-pixel equivalents on the GPU (or ~6 min on the CPU), plus super-resolving the face crop
+      const mag = (opt.w / s.w) / (window.UnblurifyFaces ? window.UnblurifyFaces.alignment(fc).scale : 1.4);
+      face += (engine.kind === 'gpu' ? 210000 / speed : 380) + (mag > 1.05 ? 262144 / nnSpeed : 0);
+    }
+    if (faces.length) face += 5; // loading 83 MB of face networks
+    const it = deblurIterations();
+    return { pre: 0.5 + s.w * s.h * 4e-7, nn: work / nnSpeed, face: face, deblur: it ? N * (it * 1.7e-7 + 4e-7) : 0, post: N * 1.2e-6 + state.boxes.length * 2 + 1 };
+  }
+  function estimateSeconds(opt) {
+    const p = planSeconds(opt);
+    return p ? p.pre + p.nn + p.face + p.deblur + p.post : null;
   }
   function fmtTime(sec) {
     if (sec == null) return '?';
@@ -499,11 +594,12 @@
     $('resDims').textContent = s.w + ' × ' + s.h + ' pixels' + (s.cls.tier.tag ? ' · ' + s.cls.tier.tag : '') + ' · ' + s.cls.mp.toFixed(2) + ' MP';
     $('metrics').innerHTML =
       metric('Real detail level', '~' + s.effectiveP + 'p', s.edgeWidth ? 'edges ' + s.edgeWidth.toFixed(1) + ' px wide' : '') +
-      metric('Sharpness', s.blurLevel) +
+      metric('Sharpness', s.blurLevel, s.blurSigma != null ? 'blur radius ' + s.blurSigma.toFixed(2) + ' px' : '') +
       metric('Noise', s.noise.toFixed(1), s.noise < 1.5 ? 'clean' : s.noise < 3.5 ? 'light' : s.noise < 7 ? 'noticeable' : 'heavy') +
       metric('Compression', s.jpeg && s.jpeg.quality ? 'JPEG Q' + s.jpeg.quality : (state.img.fileType.split('/')[1] || '').toUpperCase(), s.blockiness > 1.15 ? 'blocky' : '') +
       metric('Colour', s.color.cast) +
-      metric('Text', s.text.likely ? 'likely' : 'not obvious', state.boxes.length ? state.boxes.length + ' box(es)' : '');
+      metric('Text', s.text.likely ? 'likely' : 'not obvious', state.boxes.length ? state.boxes.length + ' box(es)' : '') +
+      metric('Faces', String((s.faces || []).length), (s.faces || []).length ? 'will be rebuilt' : 'none found');
     const box = $('options');
     box.innerHTML = '';
     if (!s.options.length) {
@@ -536,8 +632,11 @@
     $('dnVal').textContent = $('dnRange').value + '%';
     $('shVal').textContent = $('shRange').value + '%';
     $('flVal').textContent = $('flRange').value + '%';
+    $('fsVal').textContent = $('fsRange').value + '%';
+    $('dbVal').textContent = $('dbRange').value + '%';
   }
-  for (const id of ['dnRange', 'shRange', 'flRange']) $(id).addEventListener('input', updateSliders);
+  for (const id of ['dnRange', 'shRange', 'flRange', 'fsRange', 'dbRange']) $(id).addEventListener('input', updateSliders);
+  for (const id of ['dbRange', 'faceSel']) $(id).addEventListener('change', () => { if (state.scan) showChoose(); });
   $('engineSel').addEventListener('change', () => { if (state.scan) showChoose(); });
   $('rescueSel').addEventListener('change', () => { if (state.scan) showChoose(); });
 
@@ -545,11 +644,13 @@
   const UP_STAGES = [
     ['Pixel mapping', 'Maps every pixel into brightness + colour planes'],
     ['Deep pixel inspection', 'Classifies each pixel as flat, texture or edge'],
-    ['Noise profile & AI tuning', 'Blends two neural networks to match this photo\'s noise'],
+    ['Noise profile & AI tuning', 'Blends two neural networks to match this photo\'s noise and blur'],
     ['Neural pixel reconstruction', '34-layer network creates 16 new pixels for every original pixel'],
     ['Resolution mapping', 'Fits the reconstruction to the exact target size'],
-    ['Fidelity lock', 'Checks the result against the original and corrects colour / tone drift'],
-    ['Edge refinement', 'Halo-free sharpening of real edges only'],
+    ['Face restoration', 'Aligns every face, rebuilds it with a 17-layer face network, locks the identity, blends it back'],
+    ['Deep deblur', 'Deconvolves the measured blur out of every edge (Richardson-Lucy, halo-clamped)'],
+    ['Fidelity lock', 'Guided back-projection: restores real detail and colour from the original, filters out its grain'],
+    ['Edge refinement', 'Optional extra halo-free sharpening'],
     ['Text reconstruction', 'Rebuilds your typed text in the matched font'],
     ['Final verification', 'Quality checks and image encoding']
   ];
@@ -565,17 +666,31 @@
     const st = makeStages($('upStages'), UP_STAGES);
     const log = makeLogger($('upConsole'));
     const t0 = performance.now();
-    let prog = 0, nnStart = 0, nnFrac = 0;
-    const est = estimateSeconds(o) || 30;
-    const W = { pre: 0.06, nn: 0.78, post: 0.16 };
+
+    // progress + ETA from the phase time plan; once the network has run, later GPU phases are rescaled by its real speed
+    const plan = planSeconds(o) || { pre: 1, nn: 30, face: 0, deblur: 5, post: 3 };
+    const order = ['pre', 'nn', 'face', 'deblur', 'post'];
+    let cur = 'pre', curStart = performance.now(), curFrac = 0, prog = 0;
+    const total = () => order.reduce((a, k) => a + plan[k], 0) || 1;
+    const progNow = () => { let a = 0; for (const k of order) { if (k === cur) return (a + plan[k] * curFrac) / total(); a += plan[k]; } return 1; };
     const setProg = (f) => { prog = Math.max(prog, Math.min(1, f)); $('upBar').style.width = (prog * 100).toFixed(1) + '%'; $('upPct').textContent = Math.floor(prog * 100) + '%'; };
+    const phase = (k) => {
+      if (cur === 'nn' && k !== 'nn') { // calibrate the rest of the plan with the measured network speed
+        const r = Math.max(0.25, Math.min(6, (performance.now() - curStart) / 1000 / Math.max(0.5, plan.nn)));
+        plan.face *= r;
+      }
+      plan[cur] = (performance.now() - curStart) / 1000;
+      cur = k; curStart = performance.now(); curFrac = 0; setProg(progNow());
+    };
+    const phaseProg = (f) => { curFrac = Math.max(curFrac, Math.min(1, f)); setProg(progNow()); };
     const timer = setInterval(() => {
       const el = (performance.now() - t0) / 1000;
       $('upElapsed').textContent = fmtTime(el) + ' elapsed';
-      let remain = null;
-      if (nnStart && nnFrac > 0.03) remain = (performance.now() - nnStart) / 1000 / nnFrac * (1 - nnFrac) + est * 0.12;
-      else if (!nnStart) remain = est - el;
-      $('upEta').textContent = remain != null ? '~' + fmtTime(Math.max(1, remain)) + ' left' : 'estimating…';
+      const inPhase = (performance.now() - curStart) / 1000;
+      let remain = curFrac > 0.04 ? inPhase / curFrac * (1 - curFrac) : Math.max(plan[cur] - inPhase, plan[cur] * 0.15);
+      let after = false;
+      for (const k of order) { if (after) remain += plan[k]; if (k === cur) after = true; }
+      $('upEta').textContent = '~' + fmtTime(Math.max(1, remain)) + ' left';
     }, 500);
     const check = () => { if (abort.aborted) throw new Error('Cancelled'); };
 
@@ -592,8 +707,10 @@
     $('mapChips').hidden = true; $('viewChips').hidden = true;
 
     try {
-      const engine = getEngine();
-      log('Target ' + o.w + ' × ' + o.h + ' (' + o.scale.toFixed(3) + '×) on ' + engine.renderer, 'hi');
+      let engine = getEngine();
+      const N = o.w * o.h;
+      log('Target ' + o.w + ' × ' + o.h + ' (' + o.scale.toFixed(3) + '×, ' + N.toLocaleString() + ' pixels) on ' + engine.renderer, 'hi');
+      log('Time plan: network ' + fmtTime(plan.nn) + (plan.face ? ', faces ' + fmtTime(plan.face) : '') + (plan.deblur ? ', deblur ' + fmtTime(plan.deblur) : '') + ', finishing ' + fmtTime(plan.post));
       // 1. pixel mapping
       st.set(0, 'run');
       const n = img.w * img.h;
@@ -602,23 +719,23 @@
       let ycc = RF.toYCC(img.rgb, n);
       let lumMean = 0; for (let i = 0; i < n; i++) lumMean += ycc[0][i];
       log('Average brightness ' + Math.round(lumMean / n * 255) + '/255');
-      st.set(0, 'done'); setProg(0.01); check();
+      st.set(0, 'done'); phaseProg(0.2); check();
 
       // 2. deep pixel inspection
       st.set(1, 'run');
       log('Inspecting every pixel: local contrast, gradient strength and direction');
-      const insp = await RF.inspectPixels(img.rgb, img.w, img.h, (f) => { st.prog(1, f); setProg(0.01 + f * 0.04); });
+      const insp = await RF.inspectPixels(img.rgb, img.w, img.h, (f) => { st.prog(1, f); phaseProg(0.2 + f * 0.7); });
       const dirs = ['—', '⟋', '/', '⟋', '|', '⟍', '\\', '⟍'];
       let dmax = 0; for (let i = 1; i < 8; i++) if (insp.dirHist[i] > insp.dirHist[dmax]) dmax = i;
       log('Pixel classes: ' + (insp.stats.flat * 100).toFixed(1) + '% flat, ' + (insp.stats.texture * 100).toFixed(1) + '% texture, ' + (insp.stats.edge * 100).toFixed(1) + '% edge');
       log('Dominant edge direction: ' + dirs[dmax] + ' (' + Math.round(dmax * 22.5) + '°)');
-      st.set(1, 'done'); setProg(W.pre - 0.01); check();
+      st.set(1, 'done'); check();
       ycc = null;
 
       // 3. AI tuning
       st.set(2, 'run');
       const dn = +$('dnRange').value / 100;
-      log('Noise cleanup strength ' + Math.round(dn * 100) + '% → blending strong/weak denoise networks');
+      log('Noise cleanup strength ' + Math.round(dn * 100) + '% → blending strong/weak denoise networks' + (s.blurSigma != null ? ' (measured blur radius ' + s.blurSigma.toFixed(2) + ' px)' : ''));
       setModel(engine, dn);
       log('Loaded ' + window.UnblurifyModel.paramCount().toLocaleString() + ' neural network weights onto the ' + (engine.kind === 'gpu' ? 'GPU' : 'CPU'));
       let src = { data: img.rgb, w: img.w, h: img.h };
@@ -630,19 +747,17 @@
         src = { data: pre, w: pw, h: ph };
         log('Blur rescue: real detail is only ~' + Math.round(s.detailFactor * 100) + '% of the pixel grid → feeding the network a ' + pw + '×' + ph + ' crisp version');
       }
-      st.set(2, 'done'); setProg(W.pre); check();
+      st.set(2, 'done'); check();
 
       // 4+5. neural reconstruction + resolution mapping
       st.set(3, 'run'); st.set(4, 'run');
-      nnStart = performance.now();
+      phase('nn');
+      const nnStart = performance.now();
       let lastTile = -1;
       const runNN = (eng) => eng.upscale(src, { w: o.w, h: o.h }, {
         signal: abort,
         onProgress: (f, info) => {
-          nnFrac = f;
-          st.prog(3, f); st.prog(4, f);
-          setProg(W.pre + f * W.nn);
-          if (info.tile !== lastTile && info.layer === info.layers) { /* tile finished */ }
+          st.prog(3, f); st.prog(4, f); phaseProg(f);
           if (info.layer % 8 === 0 || info.layer === 1) st.note(3, 'Tile ' + Math.min(info.tiles, info.tile + 1) + '/' + info.tiles + ' · layer ' + info.layer + '/' + info.layers);
         },
         onTile: (x, y, w, h, rgbT) => {
@@ -657,63 +772,136 @@
         if (e.message === 'Cancelled' || engine.kind === 'cpu') throw e;
         log('GPU failed (' + e.message + ') → switching to CPU engine', 'warn');
         state.gpu = null;
-        const cpu = getEngine(); setModel(cpu, dn);
+        engine = getEngine(); setModel(engine, dn);
         actx.clearRect(0, 0, o.w, o.h);
-        nnStart = performance.now();
-        up = await runNN(cpu);
+        up = await runNN(engine);
       }
       st.note(3, '34-layer network created ' + (16 * src.w * src.h).toLocaleString() + ' new pixels from ' + (src.w * src.h).toLocaleString());
       st.set(3, 'done'); st.set(4, 'done');
       log('Neural reconstruction finished in ' + ((performance.now() - nnStart) / 1000).toFixed(1) + ' s', 'ok');
-      setProg(W.pre + W.nn); check();
-
-      // 6. fidelity lock
-      st.set(5, 'run');
-      const fl = +$('flRange').value / 100;
       const c0 = RF.consistency(up, o.w, o.h, img.rgb, img.w, img.h).psnr;
-      log('Consistency vs original before lock: ' + c0.toFixed(2) + ' dB');
-      if (fl > 0) {
-        up = await RF.fidelityLock(up, o.w, o.h, img.rgb, img.w, img.h, fl, 3, (it) => { st.prog(5, (it + 1) / 3); log('Back-projection pass ' + (it + 1) + '/3'); });
-        const c1 = RF.consistency(up, o.w, o.h, img.rgb, img.w, img.h).psnr;
-        log('Consistency after lock: ' + c1.toFixed(2) + ' dB', 'ok');
-      }
-      actx.putImageData(toImageData(up, o.w, o.h, null), 0, 0);
-      st.set(5, 'done'); setProg(W.pre + W.nn + 0.05); check();
+      log('Consistency vs original: ' + c0.toFixed(2) + ' dB');
+      check();
 
-      // 7. edge refinement
-      st.set(6, 'run');
+      // 6. face restoration
+      const faces = activeFaces();
+      let faceMask = null, facesDone = 0;
+      if (faces.length) {
+        st.set(5, 'run'); phase('face');
+        const F = window.UnblurifyFaces;
+        const fstr = +$('fsRange').value / 100;
+        log('Rebuilding ' + faces.length + ' face' + (faces.length > 1 ? 's' : '') + ' (AI detail ' + Math.round(fstr * 100) + '%, the rest locked to your real face)', 'hi');
+        try {
+          const r = await F.restore({
+            src: { data: img.rgb, w: img.w, h: img.h }, out: up, tw: o.w, th: o.h, faces: faces, strength: fstr,
+            log: log, signal: abort, cpu: $('engineSel').value === 'cpu',
+            onLoad: (name, f, mb, tot) => st.note(5, 'Loading ' + name + ': ' + mb.toFixed(1) + ' / ' + tot.toFixed(1) + ' MB'),
+            onProgress: (f) => { st.prog(5, f); phaseProg(f); },
+            srFace: async (rgb512, size) => {
+              setModel(engine, 0.3);
+              st.note(5, 'Super-resolving the rebuilt face to ' + size + ' × ' + size + ' px');
+              return engine.upscale({ data: rgb512, w: 512, h: 512 }, { w: size, h: size }, { signal: abort });
+            }
+          });
+          faceMask = r.mask; facesDone = r.restored;
+          const ex = F.executor();
+          if (ex.clearPool) ex.clearPool();
+          actx.putImageData(toImageData(up, o.w, o.h, null), 0, 0);
+          st.note(5, facesDone + ' face' + (facesDone === 1 ? '' : 's') + ' rebuilt and blended');
+          log('Face restoration finished: ' + facesDone + ' face' + (facesDone === 1 ? '' : 's') + ' rebuilt', 'ok');
+          st.set(5, 'done');
+        } catch (e) {
+          if (e.message === 'Cancelled') throw e;
+          console.error(e);
+          log('Face restoration failed (' + e.message + ') → continuing without it', 'warn');
+          st.set(5, 'skip');
+        }
+      } else {
+        st.set(5, 'skip');
+        log($('faceSel').value === 'off' ? 'Face restoration turned off' : 'No faces to rebuild');
+      }
+      check();
+
+      // 7. deep deblur
+      const iters = deblurIterations();
+      const scaleEff = o.w / img.w;
+      // measure the blur that is actually left after the network (edge-spread analysis of the new picture) and
+      // deconvolve only the part above what a sharp photo shows - so sharp results are never over-sharpened
+      let sig = 0;
+      if (iters > 0) {
+        const AZ = window.UnblurifyAnalyze, yUp = AZ.luminance(up, N);
+        await window.UnblurifyGL.yieldNow();
+        const left = AZ.psfSigma(yUp, o.w, o.h, AZ.sobel(yUp, o.w, o.h)).sigma;
+        const TARGET = 0.75; // what a crisp photo measures at its own resolution (natural softness is not blur)
+        if (left != null) {
+          sig = Math.min(6, Math.sqrt(Math.max(0, left * left - TARGET * TARGET)));
+          log('Blur left after the network: edge radius ' + left.toFixed(2) + ' px (sharp target ' + TARGET + ' px)' + (sig >= 0.3 ? ' → deconvolving the remaining ' + sig.toFixed(2) + ' px' : ' → already sharp, no deconvolution needed'));
+        }
+      }
+      if (iters > 0 && sig >= 0.3) {
+        st.set(6, 'run'); phase('deblur');
+        const clampR = Math.max(1, Math.round(Math.max(1, sig)));
+        log('Deep deblur: Richardson-Lucy deconvolution, Gaussian point-spread function sigma ' + sig.toFixed(2) + ' px, ' + iters + ' iterations, halo clamp ' + clampR + ' px');
+        const td = performance.now();
+        up = await RF.deblurRL(up, o.w, o.h, sig, iters, clampR, faceMask, (f) => {
+          st.prog(6, f); phaseProg(f * 0.9);
+          if (Math.round(f * iters) % 4 === 0) st.note(6, 'Iteration ' + Math.round(f * iters) + '/' + iters);
+        });
+        log('Deconvolved ' + Math.round(RF.deblurRL.lastCoverage * 100) + '% of the picture (edges + texture; flat areas and rebuilt faces left clean) in ' + ((performance.now() - td) / 1000).toFixed(1) + ' s', 'ok');
+        actx.putImageData(toImageData(up, o.w, o.h, null), 0, 0);
+        st.set(6, 'done');
+      } else { st.set(6, 'skip'); if (!iters) log('Deep deblur off'); }
+      check();
+
+      // 8. fidelity lock
+      phase('post');
+      st.set(7, 'run');
+      const fl = +$('flRange').value / 100;
+      if (fl > 0) {
+        let wmap = null;
+        if (faceMask) { wmap = new Float32Array(N); for (let i = 0; i < N; i++) wmap[i] = 1 - 0.75 * faceMask[i]; }
+        up = await RF.fidelityLockGuided(up, o.w, o.h, img.rgb, img.w, img.h, fl, 3, wmap, (it) => { st.prog(7, (it + 1) / 3); log('Guided back-projection pass ' + (it + 1) + '/3: real detail and colour fed back, grain filtered out'); });
+        const c1 = RF.consistency(up, o.w, o.h, img.rgb, img.w, img.h).psnr;
+        log('Consistency with the original: ' + c1.toFixed(2) + ' dB (structure-guided, so noise and grain are not copied back)', 'ok');
+        actx.putImageData(toImageData(up, o.w, o.h, null), 0, 0);
+        st.set(7, 'done');
+      } else { st.set(7, 'skip'); log('Fidelity lock off'); }
+      phaseProg(0.35); check();
+
+      // 9. edge refinement
+      st.set(8, 'run');
       const sh = +$('shRange').value / 100;
       if (sh > 0) {
         log('Sharpening edges (strength ' + Math.round(sh * 100) + '%, halo clamp on)');
         up = await RF.sharpen(up, o.w, o.h, sh * 0.8, Math.max(0.8, o.scale * 0.45));
         actx.putImageData(toImageData(up, o.w, o.h, null), 0, 0);
-        st.set(6, 'done');
-      } else { log('Edge refinement off'); st.set(6, 'skip'); }
-      setProg(W.pre + W.nn + 0.08); check();
+        st.set(8, 'done');
+      } else { log('Extra edge refinement off (deep deblur already restored the edges)'); st.set(8, 'skip'); }
+      phaseProg(0.5); check();
 
-      // 8. text
+      // 10. text
       const boxes = state.boxes.filter(b => b.text && b.text.trim());
       if (boxes.length) {
-        st.set(7, 'run');
+        st.set(9, 'run');
         await TX.loadFonts();
         for (let i = 0; i < boxes.length; i++) {
           const b = boxes[i];
           log('Text box ' + (i + 1) + ': "' + b.text.replace(/\n/g, ' / ') + '"');
           let m = b.match;
-          if (!m || !m.ok) m = b.match = await TX.match(img, b, (x) => st.note(7, 'Box ' + (i + 1) + ': ' + x));
+          if (!m || !m.ok) m = b.match = await TX.match(img, b, (x) => st.note(9, 'Box ' + (i + 1) + ': ' + x));
           if (!m.ok) { log('  skipped: ' + m.reason, 'warn'); continue; }
           log('  font ' + m.family + ' ' + m.weight + (m.italic ? ' italic' : '') + ', ' + m.sizePx.toFixed(1) + ' px, angle ' + m.angle.toFixed(1) + '°, colour ' + TX.rgbToHex(m.fg) + ', fit ' + Math.round(m.score * 100) + '%');
           TX.apply(up, o.w, o.h, o.w / img.w, m);
-          st.prog(7, (i + 1) / boxes.length);
+          st.prog(9, (i + 1) / boxes.length);
           await window.UnblurifyGL.yieldNow();
         }
         actx.putImageData(toImageData(up, o.w, o.h, null), 0, 0);
-        st.set(7, 'done');
-      } else { st.set(7, 'skip'); log('No text boxes to rebuild'); }
-      setProg(W.pre + W.nn + 0.11); check();
+        st.set(9, 'done');
+      } else { st.set(9, 'skip'); log('No text boxes to rebuild'); }
+      phaseProg(0.6); check();
 
-      // 9. verification
-      st.set(8, 'run');
+      // 11. verification
+      st.set(10, 'run');
       let bad = 0;
       for (let i = 0; i < up.length; i++) if (!(up[i] >= 0 && up[i] <= 1)) { bad++; up[i] = up[i] > 0.5 ? 1 : 0; }
       if (bad) log('Fixed ' + bad + ' out-of-range samples', 'warn');
@@ -721,14 +909,23 @@
       const plain = RS.resampleRGB(img.rgb, img.w, img.h, o.w, o.h, 'lanczos3');
       const gain = RF.sharpness(up, o.w, o.h) / Math.max(1e-6, RF.sharpness(plain, o.w, o.h));
       log('Matches original (shrunk back down): ' + cons.toFixed(2) + ' dB PSNR');
+      // measured edge blur (point-spread radius) of the result vs a normal Lanczos resize to the same size
+      const blurOf = (rgb) => { const y = window.UnblurifyAnalyze.luminance(rgb, N); return window.UnblurifyAnalyze.psfSigma(y, o.w, o.h, window.UnblurifyAnalyze.sobel(y, o.w, o.h)).sigma; };
+      await window.UnblurifyGL.yieldNow();
+      const bPlain = blurOf(plain), bUp = blurOf(up);
+      let edgeX = null;
+      if (bPlain && bUp) {
+        edgeX = bPlain / bUp;
+        log('Edge blur radius: ' + bUp.toFixed(2) + ' px (a normal resize to this size: ' + bPlain.toFixed(2) + ' px) → edges ' + edgeX.toFixed(2) + '× sharper', 'ok');
+      }
       log('Edge detail vs a normal resize: ' + gain.toFixed(2) + '×');
       let alphaUp = null;
       if (img.alpha) { alphaUp = RS.resamplePlane(img.alpha, img.w, img.h, o.w, o.h, 'lanczos3'); log('Transparency channel upscaled'); }
       actx.putImageData(toImageData(up, o.w, o.h, alphaUp), 0, 0);
-      st.set(8, 'done'); setProg(1);
+      st.set(10, 'done'); setProg(1);
       const secs = (performance.now() - t0) / 1000;
       log('Done in ' + fmtTime(secs), 'ok');
-      state.result = { rgb: up, w: o.w, h: o.h, option: o, secs: secs, consistency: cons, gain: gain, texts: boxes.filter(b => b.match && b.match.ok).length, engine: engine.renderer };
+      state.result = { rgb: up, w: o.w, h: o.h, option: o, secs: secs, consistency: cons, gain: gain, edgeX: edgeX, blurUp: bUp, blurPlain: bPlain, faces: facesDone, texts: boxes.filter(b => b.match && b.match.ok).length, engine: engine.renderer };
       clearInterval(timer);
       await sleep(400);
       showDone();
@@ -758,10 +955,13 @@
       metric('Time', fmtTime(r.secs)) +
       metric('Engine', r.engine.length > 24 ? r.engine.slice(0, 22) + '…' : r.engine) +
       metric('Faithful to original', r.consistency.toFixed(1) + ' dB', q) +
-      metric('Edge detail', r.gain.toFixed(2) + '×', 'vs normal resize') +
+      (r.edgeX ? metric('Edge sharpness', r.edgeX.toFixed(2) + '×', 'vs normal resize (blur ' + r.blurPlain.toFixed(2) + ' → ' + r.blurUp.toFixed(2) + ' px)')
+        : metric('Edge detail', r.gain.toFixed(2) + '×', 'vs normal resize')) +
+      metric('Faces rebuilt', String(r.faces || 0)) +
       metric('Text rebuilt', String(r.texts), r.texts ? 'box(es)' : '') +
       metric('Pixels', (r.w * r.h).toLocaleString(), 'was ' + (state.img.w * state.img.h).toLocaleString());
-    $('honestNote').textContent = 'Drag the white line on the picture to compare before/after; scroll to zoom. AI upscaling rebuilds detail from patterns it has learned — it makes images far sharper, but it cannot read information the camera never captured (like tiny unreadable text). For that, use the text helper.';
+    $('honestNote').textContent = 'Drag the white line on the picture to compare before/after; scroll to zoom. AI upscaling rebuilds detail from patterns it has learned — it makes images far sharper, but it cannot read information the camera never captured (like tiny unreadable text). For that, use the text helper.' +
+      (r.faces ? ' Faces were rebuilt by a face network and locked to the real face\'s geometry, colours and shading; the finest detail (eyelashes, skin texture) is AI-generated. Lower "Face AI detail" in Advanced settings for an even closer likeness.' : '');
     $('viewChips').hidden = false;
     for (const d of document.querySelectorAll('#viewChips .chip')) d.classList.toggle('active', d.dataset.view === 'compare');
     viewer.split = 0.5;

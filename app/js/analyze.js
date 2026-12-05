@@ -153,6 +153,59 @@
     return { width: widths[Math.floor(widths.length / 2)], mean: widths.reduce((a, b) => a + b, 0) / widths.length, count: widths.length };
   }
 
+  /**
+   * Blur radius (Gaussian sigma of the point-spread function, in pixels), from sub-pixel edge-spread profiles:
+   * at strong clean edges the brightness is sampled across the edge (along the gradient), normalised, and the
+   * distance between the 20% and 80% crossings is converted to sigma (a Gaussian edge has 1.683 sigma there).
+   * The softness every sampled edge has anyway (pixel aperture) is removed. Returns {sigma, raw, count}.
+   */
+  function psfSigma(y, w, h, sob) {
+    const thr = Math.max(0.12, percentile(sob.mag, 0.96, 7));
+    const sig = [];
+    const S = 13, STEP = 0.5; // samples -6..+6 px
+    const prof = new Float32Array(S * 2 + 1);
+    const sample = (x, yy) => {
+      if (x < 0 || yy < 0 || x > w - 1.001 || yy > h - 1.001) return NaN;
+      const x0 = Math.floor(x), y0 = Math.floor(yy), fx = x - x0, fy = yy - y0, i = y0 * w + x0;
+      return (y[i] * (1 - fx) + y[i + 1] * fx) * (1 - fy) + (y[i + w] * (1 - fx) + y[i + w + 1] * fx) * fy;
+    };
+    for (let r = 8; r < h - 8; r += 1) {
+      for (let c = 8; c < w - 8; c += 1) {
+        const i = r * w + c, m = sob.mag[i];
+        if (m < thr) continue;
+        const gx = sob.gx[i], gy = sob.gy[i], gl = Math.hypot(gx, gy);
+        const nx = gx / gl, ny = gy / gl;
+        // non-maximum suppression along the gradient
+        const m1 = sob.mag[Math.round(r + ny) * w + Math.round(c + nx)], m2 = sob.mag[Math.round(r - ny) * w + Math.round(c - nx)];
+        if (m < m1 || m < m2) continue;
+        let ok = true;
+        for (let k = -S; k <= S; k++) { const v = sample(c + nx * k * STEP, r + ny * k * STEP); if (v !== v) { ok = false; break; } prof[k + S] = v; }
+        if (!ok) continue;
+        const lo = (prof[0] + prof[1] + prof[2]) / 3, hi = (prof[2 * S] + prof[2 * S - 1] + prof[2 * S - 2]) / 3;
+        const amp = hi - lo;
+        if (amp < 0.08) continue;
+        // the plateaus must be flat (an isolated edge, not a thin line or texture)
+        const flat = Math.max(Math.abs(prof[0] - prof[2]), Math.abs(prof[2 * S] - prof[2 * S - 2]));
+        if (flat > 0.12 * amp) continue;
+        // monotonic check + crossings
+        let x20 = null, x80 = null, mono = true;
+        for (let k = 1; k <= 2 * S; k++) {
+          const a = (prof[k - 1] - lo) / amp, b = (prof[k] - lo) / amp;
+          if (b < a - 0.06) { mono = false; break; }
+          if (x20 === null && a < 0.2 && b >= 0.2) x20 = (k - 1 + (0.2 - a) / (b - a)) * STEP;
+          if (x80 === null && a < 0.8 && b >= 0.8) x80 = (k - 1 + (0.8 - a) / (b - a)) * STEP;
+        }
+        if (!mono || x20 === null || x80 === null) continue;
+        sig.push((x80 - x20) / 1.683);
+      }
+    }
+    if (sig.length < 15) return { sigma: null, raw: null, count: sig.length };
+    sig.sort((a, b) => a - b);
+    const raw = sig[Math.floor(sig.length * 0.4)];
+    const base = 0.48; // what a perfectly sharp, correctly sampled edge measures (calibrated on synthetic edges)
+    return { sigma: Math.sqrt(Math.max(0, raw * raw - base * base)), raw: raw, count: sig.length };
+  }
+
   /** JPEG 8x8 blockiness ratio (>1.15 means visible block edges). */
   function blockiness(y, w, h) {
     let onB = 0, offB = 0, nOn = 0, nOff = 0;
@@ -291,7 +344,17 @@
       res.detailFactor = 1; res.effectiveP = res.cls.p;
       log('Too few clean edges to measure blur precisely');
     }
-    res.blurLevel = !ew.width ? 'unknown' : ew.width <= 3.5 ? 'sharp' : ew.width <= 4.5 ? 'slightly soft' : ew.width <= 6.5 ? 'blurry' : 'very blurry';
+    const psf = psfSigma(y, w, h, sob);
+    res.blurSigma = psf.sigma; res.psfCount = psf.count;
+    if (psf.sigma != null) {
+      log('Edge-spread analysis: ' + psf.count.toLocaleString() + ' sub-pixel profiles -> point-spread function ~ Gaussian, blur radius sigma = ' + psf.sigma.toFixed(2) + ' px', 'hi');
+      res.blurLevel = psf.sigma <= 0.45 ? 'sharp' : psf.sigma <= 0.9 ? 'slightly soft' : psf.sigma <= 1.6 ? 'blurry' : 'very blurry';
+    } else {
+      res.blurLevel = !ew.width ? 'unknown' : ew.width <= 3.5 ? 'sharp' : ew.width <= 4.5 ? 'slightly soft' : ew.width <= 6.5 ? 'blurry' : 'very blurry';
+    }
+    // deblur plan: the network removes roughly 0.6 px of blur itself; the rest is deconvolved afterwards
+    const bs = psf.sigma != null ? psf.sigma : Math.max(0, (ew.width || 3) - 3) * 0.35;
+    res.deblurSigma = Math.max(0.35, Math.min(1.4, 0.35 + 0.6 * bs));
     stage(4, 'done');
 
     stage(5, 'run');
@@ -308,8 +371,19 @@
     stage(6, 'done');
 
     stage(7, 'run');
+    await yieldNow();
+    res.faces = [];
+    if (cb.faces) {
+      try { res.faces = await cb.faces(log) || []; }
+      catch (e) { log('Face analysis skipped: ' + e.message, 'warn'); res.faces = []; }
+    }
+    stage(7, 'done');
+
+    stage(8, 'run');
     // recommended denoise strength for the network (0 = keep grain, 1 = strong cleanup)
+    // blurry sources have no fine texture worth keeping, so grain is all that would be enlarged: clean harder
     let dn = 0.4;
+    if (res.blurSigma != null) dn += 0.6 * Math.max(0, Math.min(1, (res.blurSigma - 0.3) / 0.6));
     if (res.noise > 1.5) dn += (res.noise - 1.5) * 0.06;
     if (res.jpeg && res.jpeg.quality && res.jpeg.quality < 90) dn += (90 - res.jpeg.quality) * 0.008;
     if (res.blockiness > 1.15) dn += 0.1;
@@ -321,7 +395,9 @@
       res.speed = await cb.benchmark();
       log('Engine speed: ' + Math.round(res.speed).toLocaleString() + ' network-pixels / second', 'hi');
     }
-    stage(7, 'done');
+    log('Restoration plan: denoise ' + Math.round(res.denoise * 100) + '%' + (res.blurSigma != null ? ', blur radius ' + res.blurSigma.toFixed(2) + ' px (deconvolution is measured again after the network)' : '') +
+      (res.faces.length ? ', face restoration for ' + res.faces.length + ' face' + (res.faces.length > 1 ? 's' : '') : ', no faces to rebuild'), 'hi');
+    stage(8, 'done');
     res.ms = performance.now() - t0;
     log('Scan complete in ' + (res.ms / 1000).toFixed(1) + ' s', 'ok');
     return res;
@@ -355,5 +431,5 @@
   function gcd(a, b) { return b ? gcd(b, a % b) : a; }
   function fmtBytes(n) { return n > 1048576 ? (n / 1048576).toFixed(2) + ' MB' : (n / 1024).toFixed(1) + ' KB'; }
 
-  window.UnblurifyAnalyze = { scan: scan, classify: classify, options: options, jpegInfo: jpegInfo, luminance: luminance, sobel: sobel, percentile: percentile, noiseEstimate: noiseEstimate, edgeWidth: edgeWidth, fmtBytes: fmtBytes };
+  window.UnblurifyAnalyze = { scan: scan, classify: classify, options: options, jpegInfo: jpegInfo, luminance: luminance, sobel: sobel, percentile: percentile, noiseEstimate: noiseEstimate, edgeWidth: edgeWidth, psfSigma: psfSigma, fmtBytes: fmtBytes };
 })();

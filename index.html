@@ -37,6 +37,7 @@
   ol.steps li b { color: var(--text); }
   ol.steps li::before { content:counter(s); position:absolute; left:16px; top:50%; transform:translateY(-50%); width:32px; height:32px; border-radius:50%; background:linear-gradient(135deg,var(--acc),var(--acc2)); color:#fff; font-weight:800; display:flex; align-items:center; justify-content:center; }
   table { width:100%; border-collapse:collapse; background:rgba(17,26,46,.8); border:1px solid var(--line); border-radius:14px; overflow:hidden; font-size:14px; }
+  table + table { margin-top:14px; }
   th, td { padding:11px 14px; text-align:left; border-bottom:1px solid var(--line); }
   th { color:var(--muted); font-weight:600; }
   td.good { color: var(--ok); font-weight:700; }
@@ -53,7 +54,7 @@
 
   <section class="hero">
     <h1>Make blurry pictures<br><span>sharp again.</span></h1>
-    <p>Unblurify upscales your images to 720p, 1080p, 1440p or 4K with a real neural network that runs entirely in your browser. It can even rebuild blurry text perfectly sharp.</p>
+    <p>Unblurify upscales your images to 720p, 1080p, 1440p or 4K with a real neural network that runs entirely in your browser. It rebuilds faces with a dedicated face network, removes the measured blur from every edge, and can even rebuild blurry text perfectly sharp.</p>
     <div class="btns">
       <a class="btn main" href="app/index.html">▶ OPEN UNBLURIFY</a>
       <a class="btn alt" href="dist/Unblurify.zip">⬇ Download the zip</a>
@@ -63,9 +64,11 @@
 
   <h2 id="features">What it can do</h2>
   <div class="grid">
-    <div class="card"><div class="ic">🔍</div><h3>Deep scan</h3><p>Finds your picture's resolution, how sharp it really is, noise, JPEG quality, colours and text, then times your computer to estimate how long each upgrade takes.</p></div>
+    <div class="card"><div class="ic">🔍</div><h3>Deep scan</h3><p>Finds your picture's resolution, its exact blur radius, noise, JPEG quality, colours and text. It finds every face and maps its eyes, brows, lips, skin and hair, then times your computer to estimate how long each upgrade takes.</p></div>
+    <div class="card"><div class="ic">🙂</div><h3>Face restoration</h3><p>Each face is lined up from its landmarks and rebuilt by GFPGAN (~70 million weights). Optical flow moves eyelids, brows and hairline back to where yours are, and an identity lock keeps your colours and shading, so it looks like the same person, just sharp.</p></div>
+    <div class="card"><div class="ic">🎯</div><h3>Deep deblur</h3><p>Measures the blur still left after the AI and removes only that, with Richardson-Lucy deconvolution and halo clamping. Flat areas are left clean, so grain isn't enlarged.</p></div>
     <div class="card"><div class="ic">🧠</div><h3>Real AI upscaling</h3><p>A 34-layer Real-ESRGAN network with 1.2 million learned weights creates 16 new pixels for every original pixel.</p></div>
-    <div class="card"><div class="ic">🔒</div><h3>Fidelity lock</h3><p>Shrinks the result back down, compares it with your original and fixes any colour or detail drift, so it still looks like <i>your</i> picture.</p></div>
+    <div class="card"><div class="ic">🔒</div><h3>Fidelity lock</h3><p>Shrinks the result back down, compares it with your original and feeds back lost detail and colour through a structure-guided filter, without copying the original's grain back in, so it still looks like <i>your</i> picture.</p></div>
     <div class="card"><div class="ic">🔤</div><h3>Text helper</h3><p>Draw a box around blurry text and type what it says. Unblurify matches the font, size, colour and angle and redraws it razor-sharp.</p></div>
     <div class="card"><div class="ic">↔️</div><h3>Before / after</h3><p>Drag a slider to compare and zoom right in, then download as PNG or JPEG.</p></div>
     <div class="card"><div class="ic">💻</div><h3>Runs anywhere</h3><p>Uses your graphics card through WebGL2, or falls back to all your CPU cores. Nothing to install.</p></div>
@@ -77,22 +80,28 @@
     <li><b>Add text (optional).</b> Box any text and type what it says.</li>
     <li><b>Scan.</b> The deep scan measures everything about the image.</li>
     <li><b>Pick a resolution.</b> 720p, 1080p, 1440p, 4K, 5K, or exactly 2× / 4×.</li>
-    <li><b>Upgrade.</b> Watch the stages: pixel mapping, pixel inspection, AI tuning, neural reconstruction, resolution mapping, fidelity lock, edge refinement, text rebuild and final checks.</li>
+    <li><b>Upgrade.</b> Watch the stages: pixel mapping, pixel inspection, AI tuning, neural reconstruction, resolution mapping, face restoration, deep deblur, fidelity lock, edge refinement, text rebuild and final checks.</li>
     <li><b>Compare & download.</b></li>
   </ol>
 
   <h2 id="results">Measured results</h2>
   <table>
-    <tr><th>Test photo (shrunk 2×, then upscaled)</th><th>Detail restored: normal resize</th><th>Detail restored: Unblurify</th></tr>
+    <tr><th>Soft 640 × 480 webcam photo → 4K</th><th>Edge blur (smaller = sharper)</th></tr>
+    <tr><td>Normal resize (Lanczos)</td><td>1.98 px</td></tr>
+    <tr><td>Unblurify v1</td><td>0.99 px</td></tr>
+    <tr><td>Unblurify v2: face rebuilt, grain removed</td><td class="good">0.81 px</td></tr>
+  </table>
+  <table>
+    <tr><th>Test photo (shrunk 2×, then upscaled)</th><th>Detail restored: normal resize</th><th>Detail restored: Unblurify v2</th></tr>
     <tr><td>Astronaut</td><td>79%</td><td class="good">93%</td></tr>
-    <tr><td>Cat</td><td>67%</td><td class="good">79%</td></tr>
-    <tr><td>Coffee</td><td>60%</td><td class="good">70%</td></tr>
-    <tr><td>Rocket</td><td>52%</td><td class="good">80%</td></tr>
+    <tr><td>Cat</td><td>67%</td><td class="good">84%</td></tr>
+    <tr><td>Coffee</td><td>60%</td><td class="good">65%</td></tr>
+    <tr><td>Rocket</td><td>52%</td><td class="good">73%</td></tr>
   </table>
   <p class="note">AI upscaling makes pictures much sharper, but it can't recover detail the camera never captured. For unreadable text, use the text helper.</p>
 
   <footer>
-    Unblurify · AI model: <a href="https://github.com/xinntao/Real-ESRGAN">Real-ESRGAN</a> (BSD-3-Clause) · Fonts: SIL OFL / Apache 2.0 · <a href="app/LICENSES.txt">Licences</a>
+    Unblurify · AI models: <a href="https://github.com/xinntao/Real-ESRGAN">Real-ESRGAN</a> (BSD-3-Clause), <a href="https://github.com/TencentARC/GFPGAN">GFPGAN</a> (Apache 2.0), <a href="https://github.com/xinntao/facexlib">RetinaFace + BiSeNet</a> (MIT) · Fonts: SIL OFL / Apache 2.0 · <a href="app/LICENSES.txt">Licences</a>
   </footer>
 </div>
 </body>

@@ -43,6 +43,7 @@
           <button class="chip" data-map="edges">Edges</button>
           <button class="chip" data-map="noise">Noise</button>
           <button class="chip" data-map="text">Text</button>
+          <button class="chip" data-map="faces">Faces</button>
         </div>
         <div class="chips" id="viewChips" hidden>
           <button class="chip active" data-view="compare">Compare</button>
@@ -119,7 +120,10 @@
         <details class="advanced" id="advanced">
           <summary>Advanced settings</summary>
           <label class="slider"><span>AI noise cleanup <b id="dnVal"></b></span><input type="range" id="dnRange" min="0" max="100"></label>
-          <label class="slider"><span>Edge refinement <b id="shVal"></b></span><input type="range" id="shRange" min="0" max="100" value="15"></label>
+          <label class="sel"><span>Face restoration</span><select id="faceSel"><option value="on">On (rebuild every face found)</option><option value="off">Off</option></select></label>
+          <label class="slider"><span>Face AI detail (low = closest likeness) <b id="fsVal"></b></span><input type="range" id="fsRange" min="0" max="100" value="25"></label>
+          <label class="slider"><span>Deep deblur <b id="dbVal"></b></span><input type="range" id="dbRange" min="0" max="100" value="50"></label>
+          <label class="slider"><span>Edge refinement <b id="shVal"></b></span><input type="range" id="shRange" min="0" max="100" value="0"></label>
           <label class="slider"><span>Fidelity lock (keep original colours) <b id="flVal"></b></span><input type="range" id="flRange" min="0" max="100" value="80"></label>
           <label class="sel"><span>Blur rescue (for very blurry photos)</span><select id="rescueSel"><option value="off">Off</option><option value="auto">Auto (only when very blurry)</option><option value="on">On</option></select></label>
           <label class="sel"><span>Engine</span><select id="engineSel"><option value="auto">Auto (GPU if possible)</option><option value="cpu">CPU only</option></select></label>
@@ -165,7 +169,7 @@
   </div>
 </div>
 
-<footer class="foot">Unblurify · AI model: Real-ESRGAN (BSD-3) · fonts: SIL OFL / Apache 2.0 · see LICENSES.txt</footer>
+<footer class="foot">Unblurify · AI models: Real-ESRGAN (BSD-3), GFPGAN (Apache 2.0), RetinaFace + BiSeNet (MIT) · fonts: SIL OFL / Apache 2.0 · see LICENSES.txt</footer>
 
 <script src="js/weights.js"></script>
 <script src="js/fonts.js"></script>
@@ -173,6 +177,11 @@
 <script src="js/resample.js"></script>
 <script src="js/engine-gl.js"></script>
 <script src="js/engine-cpu.js"></script>
+<script src="js/nets.js"></script>
+<script src="js/netdefs.js"></script>
+<script src="js/netgl.js"></script>
+<script src="js/netcpu.js"></script>
+<script src="js/faces.js"></script>
 <script src="js/analyze.js"></script>
 <script src="js/refine.js"></script>
 <script src="js/text.js"></script>

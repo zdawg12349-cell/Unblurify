@@ -15,8 +15,9 @@ HOW TO USE
          "close match" fonts, or pick the font / thickness / colour yourself.
          Add as many boxes as you like.
        - No: skip it.
-  3. Press SCAN IMAGE. The deep scan measures the resolution, real sharpness, noise, JPEG
-     quality, colours and possible text, and benchmarks your computer.
+  3. Press SCAN IMAGE. The deep scan measures the resolution, real sharpness, the blur radius,
+     noise, JPEG quality, colours and possible text, finds every face and maps its parts
+     (click "Faces" above the picture to see it), and benchmarks your computer.
   4. Pick what to upgrade to (720p, 1080p, 1440p, 4K ...). Each option shows the new size and
      roughly how long it will take on YOUR computer.
   5. Press UPGRADE. You can watch every stage and the picture getting sharper tile by tile.
@@ -25,21 +26,32 @@ HOW TO USE
 WHAT THE UPGRADE DOES (all real, nothing is faked)
   1. Pixel mapping           - every pixel split into brightness + colour planes
   2. Deep pixel inspection   - each pixel classed as flat / texture / edge, edge directions found
-  3. Noise profile & AI tune - two neural networks are blended to suit this photo's noise
+  3. Noise profile & AI tune - two neural networks are blended to suit this photo's noise and blur
   4. Neural reconstruction   - a 34-layer neural network (Real-ESRGAN, 1.2 million learned weights)
                                creates 16 new pixels for every original pixel, on your GPU
   5. Resolution mapping      - the result is fitted to the exact size you picked (anti-ringing Lanczos)
-  6. Fidelity lock           - the result is shrunk back down, compared to your original, and any
-                               colour / tone / detail drift is corrected (3 passes)
-  7. Edge refinement         - gentle sharpening of real edges only, with halo protection
-  8. Text reconstruction     - your typed text is drawn razor-sharp in the matched font, after the
+  6. Face restoration        - every face is lined up using its eyes, nose and mouth, rebuilt by a
+                               face network (GFPGAN, ~70 million weights), warped back so eyelids,
+                               brows, hairline and mouth sit exactly where they are on YOUR face
+                               (optical flow), then "identity locked" so shape, colours and shading
+                               stay yours and only real detail is added. It is super-resolved and
+                               blended back with a mask that follows skin, eyes, brows, lips and hair.
+                               (Only clear human faces are rebuilt - pets are left alone.)
+  7. Deep deblur             - the blur left after the network is measured and only the excess is
+                               removed (Richardson-Lucy deconvolution, halo-clamped, flat areas left
+                               clean); already-sharp results are left as they are
+  8. Fidelity lock           - lost detail and colour are fed back from your original through a
+                               structure-guided filter, so its grain and noise are NOT copied back
+  9. Edge refinement         - optional extra sharpening (off by default)
+ 10. Text reconstruction     - your typed text is drawn razor-sharp in the matched font, after the
                                blurry letters underneath are erased
-  9. Final verification      - quality numbers are measured and the image is built
+ 11. Final verification      - quality numbers are measured and the image is built
 
 HOW LONG IT TAKES
   It is as fast as your computer allows. With a normal graphics chip a 480p photo takes
-  seconds to a minute. Without a working GPU it switches to the CPU engine, which is slower
-  (minutes). Bigger pictures take longer.
+  well under a minute or a few minutes with faces. Bigger outputs take longer, because every
+  extra pixel is really computed. Without a working GPU it switches to the CPU engine, which
+  is much slower (the face network alone can take several minutes per face there).
 
 HONEST LIMITS
   AI upscaling makes pictures much sharper and cleaner, but it cannot invent information the
@@ -48,11 +60,15 @@ HONEST LIMITS
 
 ADVANCED SETTINGS (on the "Upgrade to" screen)
   AI noise cleanup   - higher = smoother/cleaner, lower = keeps more fine grain (auto-set by the scan)
-  Edge refinement    - extra sharpening (0 = off)
+  Face restoration   - On rebuilds every face the scan found, Off skips it
+  Face AI detail     - low = closest to the real face, high = more detail invented by the face network
+  Deep deblur        - how many deconvolution passes are run when blur is left (0 = off)
+  Edge refinement    - extra sharpening on top (0 = off)
   Fidelity lock      - how strictly the result is held to the original's colours and details
   Blur rescue        - for very blurry photos: shrinks the input to its real detail level first
   Engine             - force the CPU engine if your GPU misbehaves
   Save as            - PNG (best quality) or JPEG (smaller file)
 
-Credits: AI model Real-ESRGAN by Xintao Wang et al. (BSD-3-Clause). Fonts under the SIL Open
-Font License / Apache 2.0. See LICENSES.txt.
+Credits: AI model Real-ESRGAN by Xintao Wang et al. (BSD-3-Clause). Face restoration GFPGAN by
+TencentARC (Apache 2.0). Face detector RetinaFace and face parser BiSeNet via facexlib (MIT).
+Fonts under the SIL Open Font License / Apache 2.0. See LICENSES.txt.

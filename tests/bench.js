@@ -16,7 +16,7 @@ const fs = require('fs');
       await p.waitForSelector('#phaseChoose.active', { timeout: 600000 });
       await p.evaluate((v) => {
         const st = window.Unblurify.state;
-        for (const k of ['dnRange', 'shRange', 'flRange']) if (v[k] !== undefined) document.getElementById(k).value = v[k];
+        for (const k in v) if (k !== 'tag' && k !== 'rescue' && document.getElementById(k)) document.getElementById(k).value = v[k];
         if (v.rescue) document.getElementById('rescueSel').value = v.rescue;
         st.option = { id: 'x2', title: '2x exact', scale: 2, w: st.img.w * 2, h: st.img.h * 2 };
       }, variant);
