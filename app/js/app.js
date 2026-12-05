@@ -925,7 +925,7 @@
       st.set(10, 'done'); setProg(1);
       const secs = (performance.now() - t0) / 1000;
       log('Done in ' + fmtTime(secs), 'ok');
-      state.result = { rgb: up, w: o.w, h: o.h, option: o, secs: secs, consistency: cons, gain: gain, edgeX: edgeX, blurUp: bUp, blurPlain: bPlain, faces: facesDone, texts: boxes.filter(b => b.match && b.match.ok).length, engine: engine.renderer };
+      state.result = { rgb: up, w: o.w, h: o.h, option: o, secs: secs, consistency: cons, gain: gain, edgeX: edgeX, blurUp: bUp, blurPlain: bPlain, alpha: alphaUp, view: 'base', faces: facesDone, texts: boxes.filter(b => b.match && b.match.ok).length, engine: engine.renderer };
       clearInterval(timer);
       await sleep(400);
       showDone();
@@ -945,14 +945,20 @@
   $('upgradeBtn').onclick = runUpgrade;
   $('cancelBtn').onclick = () => { if (state.abort) state.abort.aborted = true; };
 
-  function showDone() {
+  function showDone(keepView) {
     const r = state.result;
     show('phaseDone');
+    $('unblurChk').checked = r.view === 'unblur';
+    $('unblurBox').classList.remove('busy');
+    const ue = r.variants && r.variants.unblur ? null : unblurSeconds(r);
+    $('unblurInfo').textContent = r.variants && r.variants.unblur
+      ? (r.view === 'unblur' ? 'On: every pixel rebuilt a second time (' + fmtTime(r.variants.unblur.secs) + '). Switch off to compare.' : 'Ready: switch on to show the unblurred picture.')
+      : 'Takes every pixel through the network a second time for a much cleaner, crisper picture' + (ue ? ' (about ' + fmtTime(ue) + ' more)' : '');
     $('doneRes').textContent = r.option.title;
     $('doneDims').textContent = r.w + ' × ' + r.h + ' pixels (' + (r.w * r.h / 1e6).toFixed(2) + ' MP)';
     const q = r.consistency >= 35 ? 'excellent' : r.consistency >= 30 ? 'very good' : r.consistency >= 26 ? 'good' : 'fair';
     $('doneMetrics').innerHTML =
-      metric('Time', fmtTime(r.secs)) +
+      metric('Time', fmtTime(r.secs + (r.view === 'unblur' ? r.variants.unblur.secs : 0)), r.view === 'unblur' ? 'incl. unblur' : '') +
       metric('Engine', r.engine.length > 24 ? r.engine.slice(0, 22) + '…' : r.engine) +
       metric('Faithful to original', r.consistency.toFixed(1) + ' dB', q) +
       (r.edgeX ? metric('Edge sharpness', r.edgeX.toFixed(2) + '×', 'vs normal resize (blur ' + r.blurPlain.toFixed(2) + ' → ' + r.blurUp.toFixed(2) + ' px)')
@@ -963,11 +969,144 @@
     $('honestNote').textContent = 'Drag the white line on the picture to compare before/after; scroll to zoom. AI upscaling rebuilds detail from patterns it has learned — it makes images far sharper, but it cannot read information the camera never captured (like tiny unreadable text). For that, use the text helper.' +
       (r.faces ? ' Faces were rebuilt by a face network and locked to the real face\'s geometry, colours and shading; the finest detail (eyelashes, skin texture) is AI-generated. Lower "Face AI detail" in Advanced settings for an even closer likeness.' : '');
     $('viewChips').hidden = false;
+    if (keepView) return;
     for (const d of document.querySelectorAll('#viewChips .chip')) d.classList.toggle('active', d.dataset.view === 'compare');
     viewer.split = 0.5;
     viewer.setMode('compare');
     viewer.fitView();
   }
+
+  // ---------------- unblur (second full pass) ----------------
+  const UNBLUR_STAGES = [
+    ['True-detail mapping', 'Shrinks the finished picture to the size where every pixel is crisp'],
+    ['Neural re-reconstruction', 'The 34-layer network rebuilds every pixel again from that clean version, at full noise cleanup'],
+    ['Fidelity lock', 'Guided back-projection against your original keeps colours and shapes true'],
+    ['Final verification', 'Measures edge sharpness and encodes the image']
+  ];
+  /** The finished picture is shrunk by f (to where it is pixel-sharp) and rebuilt by the network back to full size. */
+  function unblurPlan(r) {
+    const f = Math.max(1.6, Math.min(3, r.option.scale * 0.67));
+    return { f: f, pw: Math.max(16, Math.round(r.w / f)), ph: Math.max(16, Math.round(r.h / f)) };
+  }
+  function unblurSeconds(r) {
+    const s = state.scan;
+    if (!s || !s.speed) return null;
+    const p = unblurPlan(r), engine = getEngine();
+    let sp = engine.kind === s.engineKind ? s.speed : s.speed / (engine.kind === 'cpu' ? 20 : 0.05);
+    if (engine.kind === 'cpu') sp *= (engine.threads || 1) * 0.85;
+    return p.pw * p.ph * 1.25 / sp + r.w * r.h * 1.5e-6 + 1;
+  }
+  function setResultView(view) {
+    const r = state.result, v = r.variants[view];
+    r.view = view;
+    r.rgb = v.rgb; r.consistency = v.consistency; r.gain = v.gain; r.edgeX = v.edgeX; r.blurUp = v.blurUp; r.blurPlain = v.blurPlain;
+    $('cvAfter').getContext('2d').putImageData(toImageData(r.rgb, r.w, r.h, r.alpha), 0, 0);
+    showDone(true);
+  }
+  async function runUnblur() {
+    const r = state.result;
+    if (!r || state.busy) return;
+    if (!r.variants) r.variants = { base: { rgb: r.rgb, consistency: r.consistency, gain: r.gain, edgeX: r.edgeX, blurUp: r.blurUp, blurPlain: r.blurPlain } };
+    if (r.variants.unblur) { setResultView('unblur'); return; }
+    state.busy = true;
+    const abort = { aborted: false };
+    state.abort = abort;
+    const img = state.img, N = r.w * r.h, p = unblurPlan(r);
+    show('phaseUpgrade');
+    $('upTarget').textContent = 'Unblur · ' + r.option.title + ' (' + r.w + '×' + r.h + ')';
+    const st = makeStages($('upStages'), UNBLUR_STAGES);
+    const log = makeLogger($('upConsole'));
+    const t0 = performance.now(), est = unblurSeconds(r) || 30;
+    let prog = 0, nnFrac = 0, nnStart = 0;
+    const setProg = (f) => { prog = Math.max(prog, Math.min(1, f)); $('upBar').style.width = (prog * 100).toFixed(1) + '%'; $('upPct').textContent = Math.floor(prog * 100) + '%'; };
+    setProg(0);
+    const timer = setInterval(() => {
+      const el = (performance.now() - t0) / 1000;
+      $('upElapsed').textContent = fmtTime(el) + ' elapsed';
+      const remain = nnStart && nnFrac > 0.04 ? (performance.now() - nnStart) / 1000 / nnFrac * (1 - nnFrac) + N * 1.5e-6 : est - el;
+      $('upEta').textContent = '~' + fmtTime(Math.max(1, remain)) + ' left';
+    }, 500);
+    const actx = $('cvAfter').getContext('2d');
+    viewer.setMode('after');
+    $('viewChips').hidden = true;
+    try {
+      let engine = getEngine();
+      log('Unblur: second full pass over all ' + N.toLocaleString() + ' pixels of the ' + r.option.title + ' result on ' + engine.renderer, 'hi');
+      st.set(0, 'run');
+      let small = RS.resampleRGB(r.variants.base.rgb, r.w, r.h, p.pw, p.ph, 'box');
+      for (let i = 0; i < small.length; i++) small[i] = small[i] < 0 ? 0 : small[i] > 1 ? 1 : small[i];
+      log('True-detail map: ' + r.w + '×' + r.h + ' averaged down ' + p.f.toFixed(2) + '× to ' + p.pw + '×' + p.ph + ', where the reconstructed detail is pixel-sharp and grain averages out');
+      st.set(0, 'done'); setProg(0.02);
+
+      st.set(1, 'run');
+      setModel(engine, 1.0);
+      log('Network set to full noise cleanup; rebuilding ' + (16 * p.pw * p.ph).toLocaleString() + ' pixels from ' + (p.pw * p.ph).toLocaleString());
+      nnStart = performance.now();
+      let tiles = 0;
+      const runNN = (eng) => eng.upscale({ data: small, w: p.pw, h: p.ph }, { w: r.w, h: r.h }, {
+        signal: abort,
+        onProgress: (f, info) => { nnFrac = f; st.prog(1, f); setProg(0.02 + f * 0.9); if (info.layer % 8 === 0 || info.layer === 1) st.note(1, 'Tile ' + Math.min(info.tiles, info.tile + 1) + '/' + info.tiles + ' · layer ' + info.layer + '/' + info.layers); },
+        onTile: (x, y, w, h, rgbT) => { tiles++; actx.putImageData(toImageData(rgbT, w, h, null), x, y); log('Tile ' + tiles + ' rebuilt → ' + w + '×' + h + ' px at (' + x + ', ' + y + ')'); }
+      });
+      let out;
+      try { out = await runNN(engine); }
+      catch (e) {
+        if (e.message === 'Cancelled' || engine.kind === 'cpu') throw e;
+        log('GPU failed (' + e.message + ') → switching to CPU engine', 'warn');
+        state.gpu = null; engine = getEngine(); setModel(engine, 1.0);
+        nnStart = performance.now();
+        out = await runNN(engine);
+      }
+      small = null;
+      log('Re-reconstruction finished in ' + ((performance.now() - nnStart) / 1000).toFixed(1) + ' s', 'ok');
+      st.set(1, 'done');
+      if (abort.aborted) throw new Error('Cancelled');
+
+      st.set(2, 'run');
+      const fl = +$('flRange').value / 100;
+      if (fl > 0) {
+        out = await RF.fidelityLockGuided(out, r.w, r.h, img.rgb, img.w, img.h, fl * 0.6, 2, null, (it) => { st.prog(2, (it + 1) / 2); log('Guided back-projection pass ' + (it + 1) + '/2'); });
+        st.set(2, 'done');
+      } else st.set(2, 'skip');
+      setProg(0.96);
+
+      st.set(3, 'run');
+      for (let i = 0; i < out.length; i++) if (!(out[i] >= 0 && out[i] <= 1)) out[i] = out[i] > 0.5 ? 1 : 0;
+      const cons = RF.consistency(out, r.w, r.h, img.rgb, img.w, img.h).psnr;
+      const plain = RS.resampleRGB(img.rgb, img.w, img.h, r.w, r.h, 'lanczos3');
+      const AZ = window.UnblurifyAnalyze;
+      const blurOf = (rgb) => { const y = AZ.luminance(rgb, N); return AZ.psfSigma(y, r.w, r.h, AZ.sobel(y, r.w, r.h)).sigma; };
+      const bUp = blurOf(out), bPlain = r.variants.base.blurPlain || blurOf(plain);
+      const gain = RF.sharpness(out, r.w, r.h) / Math.max(1e-6, RF.sharpness(plain, r.w, r.h));
+      const edgeX = bUp && bPlain ? bPlain / bUp : null;
+      if (edgeX) log('Edge blur radius: ' + bUp.toFixed(2) + ' px (before unblur ' + (r.variants.base.blurUp || 0).toFixed(2) + ' px, normal resize ' + bPlain.toFixed(2) + ' px) → edges ' + edgeX.toFixed(2) + '× sharper than a normal resize', 'ok');
+      log('Matches original (shrunk back down): ' + cons.toFixed(2) + ' dB PSNR');
+      st.set(3, 'done'); setProg(1);
+      const secs = (performance.now() - t0) / 1000;
+      log('Unblur done in ' + fmtTime(secs), 'ok');
+      r.variants.unblur = { rgb: out, consistency: cons, gain: gain, edgeX: edgeX, blurUp: bUp, blurPlain: bPlain, secs: secs };
+      clearInterval(timer);
+      await sleep(300);
+      setResultView('unblur');
+      viewer.split = 0.5; viewer.setMode('compare');
+      for (const d of document.querySelectorAll('#viewChips .chip')) d.classList.toggle('active', d.dataset.view === 'compare');
+    } catch (e) {
+      clearInterval(timer);
+      console.error(e);
+      if (e.message !== 'Cancelled') await modal('Unblur failed', e.message, [{ label: 'OK', value: 1 }]);
+      setResultView('base');
+      viewer.setMode('compare');
+    } finally {
+      state.busy = false;
+      state.abort = null;
+    }
+  }
+  $('unblurChk').addEventListener('change', (e) => {
+    const r = state.result;
+    if (!r) return;
+    if (e.target.checked) runUnblur();
+    else if (r.variants) setResultView('base');
+  });
 
   $('downloadBtn').onclick = () => {
     const r = state.result; if (!r) return;

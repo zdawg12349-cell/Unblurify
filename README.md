@@ -21,7 +21,8 @@ An AI image upscaler / "unblur" app that runs completely in your browser. Nothin
    - optional extra edge refinement (off by default)
    - text reconstruction
    - final verification (consistency PSNR, detail gain)
-5. **Compare** before/after with a slider and zoom, then download as PNG or JPEG.
+5. **✨ Unblur (optional):** switch it on when the result is done. The finished picture is shrunk to the size where every pixel is crisp and the grain averages out. The network then rebuilds every pixel a second time at full noise cleanup, and a guided fidelity lock checks the result against your original. It takes extra time (roughly as long as the first network pass, or a bit longer) and gives a much cleaner, crisper picture. Switch it off and on to compare instantly.
+6. **Compare** before/after with a slider and zoom, then download as PNG or JPEG.
 
 ## Measured quality
 

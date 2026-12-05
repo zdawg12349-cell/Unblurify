@@ -196,3 +196,13 @@ textarea { width: 100%; resize: vertical; min-height: 54px; }
 .boxcard .alts { display: flex; flex-wrap: wrap; gap: 5px; }
 .boxcard .alts .muted { width: 100%; }
 .boxcard .alts .chip { font-size: 12px; padding: 4px 9px; }
+
+.unblur { display: flex; align-items: center; gap: 12px; margin: 14px 0 10px; padding: 12px 14px; border: 1px solid var(--acc); border-radius: 14px; background: linear-gradient(135deg, rgba(57,208,255,.10), rgba(160,100,255,.10)); cursor: pointer; }
+.unblur input { display: none; }
+.unblur .sw { flex: none; width: 44px; height: 24px; border-radius: 12px; background: var(--line); position: relative; transition: .2s; }
+.unblur .sw::after { content: ''; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: .2s; }
+.unblur input:checked + .sw { background: linear-gradient(90deg, var(--acc), var(--acc2)); }
+.unblur input:checked + .sw::after { left: 23px; }
+.unblur .ut { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.unblur .ut small { color: var(--muted); font-size: 12px; }
+.unblur.busy { opacity: .6; pointer-events: none; }

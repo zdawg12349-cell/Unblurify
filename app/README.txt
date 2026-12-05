@@ -21,7 +21,10 @@ HOW TO USE
   4. Pick what to upgrade to (720p, 1080p, 1440p, 4K ...). Each option shows the new size and
      roughly how long it will take on YOUR computer.
   5. Press UPGRADE. You can watch every stage and the picture getting sharper tile by tile.
-  6. Drag the white line to compare before / after, scroll to zoom, then press Download.
+  6. Optional: switch on "Unblur". Every pixel is rebuilt a second time by the network
+     (from a shrunk, pixel-sharp copy of the result) for a much cleaner, crisper picture.
+     It takes extra time; once done you can switch it off/on to compare instantly.
+  7. Drag the white line to compare before / after, scroll to zoom, then press Download.
 
 WHAT THE UPGRADE DOES (all real, nothing is faked)
   1. Pixel mapping           - every pixel split into brightness + colour planes

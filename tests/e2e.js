@@ -66,6 +66,24 @@ const ENGINE = process.env.ENGINE || 'auto';
     const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#downloadBtn')]);
     await dl.saveAs(OUT + '/result.png');
     console.log('downloaded', dl.suggestedFilename());
+    if (process.env.UNBLUR) {
+      const t2 = Date.now();
+      await p.click('#unblurBox .sw');
+      await p.waitForTimeout(6000);
+      await p.screenshot({ path: OUT + '/08_unblurring.png' });
+      await p.waitForSelector('#phaseDone.active', { timeout: 1500000 });
+      console.log('unblur secs', (Date.now() - t2) / 1000, 'checked', await p.$eval('#unblurChk', e => e.checked));
+      console.log('unblur console:\n' + await p.innerText('#upConsole'));
+      console.log('metrics:', await p.innerText('#doneMetrics'));
+      await p.screenshot({ path: OUT + '/09_unblur_done.png' });
+      const [dl2] = await Promise.all([p.waitForEvent('download'), p.click('#downloadBtn')]);
+      await dl2.saveAs(OUT + '/result_unblur.png');
+      // toggle off and back on: must be instant
+      await p.click('#unblurBox .sw'); await p.waitForTimeout(300);
+      console.log('off metrics:', await p.innerText('#doneMetrics'));
+      await p.click('#unblurBox .sw'); await p.waitForTimeout(300);
+      console.log('on again, phaseDone:', !!(await p.$('#phaseDone.active')));
+    }
   }
   console.log('errors:', errors.length ? errors : 'none');
   await b.close();
