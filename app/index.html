@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Unblurify — AI Image Upscaler</title>
-<link rel="stylesheet" href="css/style.css?v=unblur1">
+<link rel="stylesheet" href="css/style.css?v=unblur2">
 </head>
 <body>
 <div id="bg-grid"></div>
@@ -129,6 +129,7 @@
           <label class="sel"><span>Engine</span><select id="engineSel"><option value="auto">Auto (GPU if possible)</option><option value="cpu">CPU only</option></select></label>
           <label class="sel"><span>Save as</span><select id="fmtSel"><option value="png">PNG (lossless)</option><option value="jpeg">JPEG (smaller)</option></select></label>
         </details>
+        <label class="unblur" id="unblurPreBox"><input type="checkbox" id="unblurPre"><span class="sw"></span><span class="ut"><b>✨ Unblur</b><small id="unblurPreInfo">After the upgrade, every pixel is rebuilt a second time for a much cleaner, crisper picture (takes longer)</small></span></label>
         <button class="btn huge" id="upgradeBtn" disabled>Choose a resolution</button>
         <button class="btn ghost" id="backReadyBtn">Back</button>
       </div>
@@ -172,21 +173,21 @@
 
 <footer class="foot">Unblurify · AI models: Real-ESRGAN (BSD-3), GFPGAN (Apache 2.0), RetinaFace + BiSeNet (MIT) · fonts: SIL OFL / Apache 2.0 · see LICENSES.txt</footer>
 
-<script src="js/weights.js?v=unblur1"></script>
-<script src="js/fonts.js?v=unblur1"></script>
-<script src="js/model.js?v=unblur1"></script>
-<script src="js/resample.js?v=unblur1"></script>
-<script src="js/engine-gl.js?v=unblur1"></script>
-<script src="js/engine-cpu.js?v=unblur1"></script>
-<script src="js/nets.js?v=unblur1"></script>
-<script src="js/netdefs.js?v=unblur1"></script>
-<script src="js/netgl.js?v=unblur1"></script>
-<script src="js/netcpu.js?v=unblur1"></script>
-<script src="js/faces.js?v=unblur1"></script>
-<script src="js/analyze.js?v=unblur1"></script>
-<script src="js/refine.js?v=unblur1"></script>
-<script src="js/text.js?v=unblur1"></script>
-<script src="js/viewer.js?v=unblur1"></script>
-<script src="js/app.js?v=unblur1"></script>
+<script src="js/weights.js?v=unblur2"></script>
+<script src="js/fonts.js?v=unblur2"></script>
+<script src="js/model.js?v=unblur2"></script>
+<script src="js/resample.js?v=unblur2"></script>
+<script src="js/engine-gl.js?v=unblur2"></script>
+<script src="js/engine-cpu.js?v=unblur2"></script>
+<script src="js/nets.js?v=unblur2"></script>
+<script src="js/netdefs.js?v=unblur2"></script>
+<script src="js/netgl.js?v=unblur2"></script>
+<script src="js/netcpu.js?v=unblur2"></script>
+<script src="js/faces.js?v=unblur2"></script>
+<script src="js/analyze.js?v=unblur2"></script>
+<script src="js/refine.js?v=unblur2"></script>
+<script src="js/text.js?v=unblur2"></script>
+<script src="js/viewer.js?v=unblur2"></script>
+<script src="js/app.js?v=unblur2"></script>
 </body>
 </html>

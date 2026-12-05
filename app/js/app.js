@@ -618,8 +618,7 @@
       el.onclick = () => {
         state.option = o;
         for (const c of box.children) c.classList.toggle('sel', c === el);
-        $('upgradeBtn').disabled = false;
-        $('upgradeBtn').textContent = 'UPGRADE TO ' + o.title.toUpperCase();
+        updateUpgradeBtn();
       };
       box.appendChild(el);
       if (state.option && state.option.id === o.id) el.click();
@@ -627,6 +626,17 @@
     if (!state.option || !s.options.some(o => o.id === state.option.id)) { $('upgradeBtn').disabled = true; $('upgradeBtn').textContent = 'Choose a resolution'; }
   }
   $('backReadyBtn').onclick = () => show('phaseReady');
+  /** Upgrade button + the Unblur switch on the choose screen (Unblur then runs automatically after the upgrade). */
+  function updateUpgradeBtn() {
+    const o = state.option, pre = $('unblurPre').checked;
+    if (!o) return;
+    $('upgradeBtn').disabled = false;
+    $('upgradeBtn').textContent = 'UPGRADE TO ' + o.title.toUpperCase() + (pre ? ' + UNBLUR' : '');
+    const ue = unblurSeconds({ option: o, w: o.w, h: o.h });
+    $('unblurPreInfo').textContent = (pre ? 'On: after the upgrade, every pixel is rebuilt a second time' : 'Rebuilds every pixel a second time after the upgrade for a much cleaner, crisper picture') +
+      (ue ? ' (about ' + fmtTime(ue) + ' more' + (o.scale < 2.5 ? '; biggest difference at 1440p and above' : '') + ')' : '');
+  }
+  $('unblurPre').addEventListener('change', updateUpgradeBtn);
 
   function updateSliders() {
     $('dnVal').textContent = $('dnRange').value + '%';
@@ -942,7 +952,10 @@
       state.abort = null;
     }
   }
-  $('upgradeBtn').onclick = runUpgrade;
+  $('upgradeBtn').onclick = async () => {
+    await runUpgrade();
+    if ($('unblurPre').checked && state.result && !state.busy && $('phaseDone').classList.contains('active')) runUnblur();
+  };
   $('cancelBtn').onclick = () => { if (state.abort) state.abort.aborted = true; };
 
   function showDone(keepView) {
