@@ -550,6 +550,19 @@
     return f > 0.97 ? 1 : f;
   }
 
+  // Ultra network (RRDB x4plus) speed relative to the compact network, measured on the same GPU
+  const ULTRA_RATIO = 1 / 14;
+  function ultraSpeed() { const s = state.scan; return s && s.speed ? s.speed * ULTRA_RATIO : null; }
+  /** Whether this upgrade uses the Ultra network (Auto: on the GPU when the network part stays under ~8 minutes). */
+  function useUltra(opt) {
+    const sel = $('modelSel').value, s = state.scan;
+    if (sel === 'standard' || !s || !window.UnblurifyUltra) return false;
+    if (sel === 'ultra') return true;
+    const engine = getEngine();
+    if (engine.kind !== 'gpu' || engine.kind !== s.engineKind) return false;
+    const f = rescueFactor(opt), px = s.w * s.h * f * f;
+    return px <= 1.2e6 && px * 1.3 / ultraSpeed() <= 480;
+  }
   function activeFaces() { return $('faceSel').value === 'off' || !state.scan ? [] : (state.scan.faces || []).filter((f) => !f.skip); }
   function deblurIterations() { return Math.round(20 * +$('dbRange').value / 100); }
   /** Time plan of an upgrade, in seconds per phase. */
@@ -563,6 +576,8 @@
     let speed = engine.kind === s.engineKind ? s.speed : s.speed / (engine.kind === 'cpu' ? 20 : 0.05);
     const nnSpeed = engine.kind === 'cpu' ? speed * Math.min(engine.threads || 1, tiles.length) * 0.85 : speed; // CPU tiles run in parallel workers
     const N = opt.w * opt.h;
+    const ultra = useUltra(opt);
+    const nnT = ultra ? (pw * ph * 1.3) / (engine.kind === 'gpu' ? ultraSpeed() : nnSpeed * ULTRA_RATIO) + 4 + N * 1e-7 : work / nnSpeed;
     const faces = activeFaces();
     let face = 0;
     for (const fc of faces) {
@@ -572,7 +587,7 @@
     }
     if (faces.length) face += 5; // loading 83 MB of face networks
     const it = deblurIterations();
-    return { pre: 0.5 + s.w * s.h * 4e-7, nn: work / nnSpeed, face: face, deblur: it ? N * (it * 1.7e-7 + 4e-7) : 0, post: N * 1.2e-6 + state.boxes.length * 2 + 1 };
+    return { pre: 0.5 + s.w * s.h * 4e-7, nn: nnT, ultra: ultra, face: face, deblur: it ? N * (it * 1.7e-7 + 4e-7) : 0, post: N * 1.6e-6 + state.boxes.length * 2 + 1 };
   }
   function estimateSeconds(opt) {
     const p = planSeconds(opt);
@@ -644,9 +659,10 @@
     $('flVal').textContent = $('flRange').value + '%';
     $('fsVal').textContent = $('fsRange').value + '%';
     $('dbVal').textContent = $('dbRange').value + '%';
+    $('txVal').textContent = $('txRange').value + '%';
   }
-  for (const id of ['dnRange', 'shRange', 'flRange', 'fsRange', 'dbRange']) $(id).addEventListener('input', updateSliders);
-  for (const id of ['dbRange', 'faceSel']) $(id).addEventListener('change', () => { if (state.scan) showChoose(); });
+  for (const id of ['dnRange', 'shRange', 'flRange', 'fsRange', 'dbRange', 'txRange']) $(id).addEventListener('input', updateSliders);
+  for (const id of ['dbRange', 'faceSel', 'modelSel']) $(id).addEventListener('change', () => { if (state.scan) showChoose(); });
   $('engineSel').addEventListener('change', () => { if (state.scan) showChoose(); });
   $('rescueSel').addEventListener('change', () => { if (state.scan) showChoose(); });
 
@@ -662,6 +678,7 @@
     ['Fidelity lock', 'Guided back-projection: restores real detail and colour from the original, filters out its grain'],
     ['Edge refinement', 'Optional extra halo-free sharpening'],
     ['Text reconstruction', 'Rebuilds your typed text in the matched font'],
+    ['Natural texture', 'Adds fine real-photo grain so fabric, walls and skin look like a real high-resolution photo, not a painting'],
     ['Final verification', 'Quality checks and image encoding']
   ];
 
@@ -745,6 +762,8 @@
       // 3. AI tuning
       st.set(2, 'run');
       const dn = +$('dnRange').value / 100;
+      const ultra = useUltra(o);
+      if (ultra) log('AI model: Ultra · Real-ESRGAN x4plus (16.7 million weights, 23 residual-in-residual dense blocks) for the sharpest, cleanest reconstruction', 'hi');
       log('Noise cleanup strength ' + Math.round(dn * 100) + '% → blending strong/weak denoise networks' + (s.blurSigma != null ? ' (measured blur radius ' + s.blurSigma.toFixed(2) + ' px)' : ''));
       setModel(engine, dn);
       log('Loaded ' + window.UnblurifyModel.paramCount().toLocaleString() + ' neural network weights onto the ' + (engine.kind === 'gpu' ? 'GPU' : 'CPU'));
@@ -764,7 +783,9 @@
       phase('nn');
       const nnStart = performance.now();
       let lastTile = -1;
-      const runNN = (eng) => eng.upscale(src, { w: o.w, h: o.h }, {
+      const runNN = (eng) => (ultra && !eng.noUltra ? window.UnblurifyUltra : eng).upscale(src, { w: o.w, h: o.h }, {
+        forceCPU: eng.kind === 'cpu',
+        onLoad: (f, mb, tot) => st.note(3, 'Loading the Ultra network: ' + mb.toFixed(1) + ' / ' + tot.toFixed(1) + ' MB'),
         signal: abort,
         onProgress: (f, info) => {
           st.prog(3, f); st.prog(4, f); phaseProg(f);
@@ -780,13 +801,13 @@
       try { up = await runNN(engine); }
       catch (e) {
         if (e.message === 'Cancelled' || engine.kind === 'cpu') throw e;
-        log('GPU failed (' + e.message + ') → switching to CPU engine', 'warn');
-        state.gpu = null;
-        engine = getEngine(); setModel(engine, dn);
+        if (ultra) { log('Ultra network failed on the GPU (' + e.message + ') → using the standard network', 'warn'); engine.noUltra = true; }
+        else { log('GPU failed (' + e.message + ') → switching to CPU engine', 'warn'); state.gpu = null; engine = getEngine(); }
+        setModel(engine, dn);
         actx.clearRect(0, 0, o.w, o.h);
-        up = await runNN(engine);
+        try { up = await runNN(engine); } finally { engine.noUltra = false; }
       }
-      st.note(3, '34-layer network created ' + (16 * src.w * src.h).toLocaleString() + ' new pixels from ' + (src.w * src.h).toLocaleString());
+      st.note(3, (ultra ? 'Ultra network (23 RRDB blocks)' : '34-layer network') + ' created ' + (16 * src.w * src.h).toLocaleString() + ' new pixels from ' + (src.w * src.h).toLocaleString());
       st.set(3, 'done'); st.set(4, 'done');
       log('Neural reconstruction finished in ' + ((performance.now() - nnStart) / 1000).toFixed(1) + ' s', 'ok');
       const c0 = RF.consistency(up, o.w, o.h, img.rgb, img.w, img.h).psnr;
@@ -910,8 +931,8 @@
       } else { st.set(9, 'skip'); log('No text boxes to rebuild'); }
       phaseProg(0.6); check();
 
-      // 11. verification
-      st.set(10, 'run');
+      // 11. verification (measured on the clean picture, before the grain)
+      st.set(11, 'run');
       let bad = 0;
       for (let i = 0; i < up.length; i++) if (!(up[i] >= 0 && up[i] <= 1)) { bad++; up[i] = up[i] > 0.5 ? 1 : 0; }
       if (bad) log('Fixed ' + bad + ' out-of-range samples', 'warn');
@@ -932,10 +953,19 @@
       let alphaUp = null;
       if (img.alpha) { alphaUp = RS.resamplePlane(img.alpha, img.w, img.h, o.w, o.h, 'lanczos3'); log('Transparency channel upscaled'); }
       actx.putImageData(toImageData(up, o.w, o.h, alphaUp), 0, 0);
-      st.set(10, 'done'); setProg(1);
+      const clean = up;
+      const tx = +$('txRange').value / 100;
+      if (tx > 0) {
+        st.set(10, 'run');
+        up = await RF.naturalTexture(clean, o.w, o.h, tx, faceMask);
+        log('Natural texture: fine real-photo grain (' + (tx * 5).toFixed(1) + '/255 in mid-tones' + (faceMask ? ', half strength on faces' : '') + ') so surfaces look like a real ' + o.title + ' photo, not a painting', 'ok');
+        actx.putImageData(toImageData(up, o.w, o.h, alphaUp), 0, 0);
+        st.set(10, 'done');
+      } else { st.set(10, 'skip'); log('Natural texture off'); }
+      st.set(11, 'done'); setProg(1);
       const secs = (performance.now() - t0) / 1000;
       log('Done in ' + fmtTime(secs), 'ok');
-      state.result = { rgb: up, w: o.w, h: o.h, option: o, secs: secs, consistency: cons, gain: gain, edgeX: edgeX, blurUp: bUp, blurPlain: bPlain, alpha: alphaUp, faceMask: faceMask, faceSkin: faceSkin, view: 'base', faces: facesDone, texts: boxes.filter(b => b.match && b.match.ok).length, engine: engine.renderer };
+      state.result = { rgb: up, clean: clean, ultra: ultra, w: o.w, h: o.h, option: o, secs: secs, consistency: cons, gain: gain, edgeX: edgeX, blurUp: bUp, blurPlain: bPlain, alpha: alphaUp, faceMask: faceMask, faceSkin: faceSkin, view: 'base', faces: facesDone, texts: boxes.filter(b => b.match && b.match.ok).length, engine: engine.renderer };
       clearInterval(timer);
       await sleep(400);
       showDone();

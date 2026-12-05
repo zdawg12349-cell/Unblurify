@@ -19,7 +19,7 @@ const b64 = (n) => fs.readFileSync(path.join(REF, n + '.bin')).toString('base64'
   // nets.js finds the nets/ folder relative to its own script src
   const refs = {};
   const want = NET === 'retinaface' ? ['rf_in', 'rf_cls0', 'rf_box0', 'rf_ldm0', 'rf_cls1', 'rf_box1', 'rf_ldm1', 'rf_cls2', 'rf_box2', 'rf_ldm2']
-    : NET === 'bisenet' ? ['bs_in', 'bs_logits'] : ['gf_in', 'gf_f4', 'gf_style', 'gf_out'];
+    : NET === 'bisenet' ? ['bs_in', 'bs_logits'] : NET === 'rrdb' ? ['rr_in', 'rr_out'] : ['gf_in', 'gf_f4', 'gf_style', 'gf_out'];
   for (const n of want) refs[n] = b64(n);
   const r = await p.evaluate(async ({ refs, NET, PREC }) => {
     const dec = (s) => { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Float32Array(u.buffer); };
@@ -39,6 +39,10 @@ const b64 = (n) => fs.readFileSync(path.join(REF, n + '.bin')).toString('base64'
       ex.upload('x', { c: 3, h: 512, w: 512, data: R.bs_in });
       await ex.run(D.bisenet(T));
       out.push(cmp('logits', ex.download('logits').data, R.bs_logits));
+    } else if (NET === 'rrdb') {
+      ex.upload('x', { c: 3, h: 64, w: 64, data: R.rr_in });
+      await ex.run(D.rrdb(T));
+      out.push(cmp('out', ex.download('out').data, R.rr_out));
     } else {
       ex.upload('x', { c: 3, h: 512, w: 512, data: R.gf_in });
       await ex.run(D.gfpganEncoder(T));

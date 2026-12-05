@@ -36,6 +36,7 @@ const ENGINE = process.env.ENGINE || 'auto';
   } else {
     await p.click('#modalBtns button:has-text("No text")');
   }
+  if (process.env.MODEL) await p.evaluate((m) => { const s = document.getElementById('modelSel'); s.value = m; s.dispatchEvent(new Event('change')); }, process.env.MODEL);
   if (ENGINE !== 'auto') await p.evaluate((e) => { const s = document.getElementById('engineSel'); s.value = e; s.dispatchEvent(new Event('change')); }, ENGINE);
   const t0 = Date.now();
   await p.click('#scanBtn');

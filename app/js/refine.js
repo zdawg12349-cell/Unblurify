@@ -317,5 +317,50 @@
     return s / (w * h);
   }
 
-  window.UnblurifyRefine = { toYCC: toYCC, fromYCC: fromYCC, inspectPixels: inspectPixels, consistency: consistency, fidelityLock: fidelityLock, fidelityLock2: fidelityLock2, fidelityLockGuided: fidelityLockGuided, guidedFilter: guidedFilter, boxMean: boxMean, deblurRL: deblurRL, minMaxPlane: minMaxPlane, sharpen: sharpen, sharpness: sharpness };
+  /**
+   * Natural texture: a fine, photographic grain so up-scaled surfaces (fabric, walls, skin) read as a real photo
+   * instead of a smooth painting. Luminance grain (plus a little colour grain), slightly soft (sigma ~0.55 px),
+   * strongest in mid-tones like a real sensor. strength 0..1 (0.5 = 2.5/255 standard deviation in mid-tones).
+   * protect: optional Float32Array (0..1) where the grain is halved (rebuilt faces). Deterministic (fixed seed).
+   */
+  async function naturalTexture(rgb, w, h, strength, protect) {
+    const N = w * h, out = new Float32Array(rgb.length);
+    const g = strength * 5 / 255;
+    let s = 0x9e3779b9 >>> 0;
+    const rnd = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
+    const gauss = () => { let u = rnd(); if (u < 1e-12) u = 1e-12; return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.283185307 * rnd()); };
+    // three noise planes (luma + 2 chroma), softened with a 3x3 Gaussian (sigma 0.55) and renormalised
+    const k0 = 0.723, k1 = 0.1385, norm = 1 / 0.561;
+    const planes = [];
+    for (let p = 0; p < 3; p++) {
+      const a = new Float32Array(N), t = new Float32Array(N);
+      for (let i = 0; i < N; i++) a[i] = gauss();
+      for (let y = 0; y < h; y++) {
+        const r = y * w;
+        for (let x = 0; x < w; x++) t[r + x] = k0 * a[r + x] + k1 * (a[r + (x > 0 ? x - 1 : x + 1)] + a[r + (x < w - 1 ? x + 1 : x - 1)]);
+      }
+      for (let y = 0; y < h; y++) {
+        const up = (y > 0 ? y - 1 : y + 1) * w, dn = (y < h - 1 ? y + 1 : y - 1) * w, r = y * w;
+        for (let x = 0; x < w; x++) a[r + x] = (k0 * t[r + x] + k1 * (t[up + x] + t[dn + x])) * norm;
+      }
+      planes.push(a);
+      await yieldNow();
+    }
+    const [L, C1, C2] = planes;
+    for (let i = 0; i < N; i++) {
+      const R = rgb[i * 3], G = rgb[i * 3 + 1], B = rgb[i * 3 + 2];
+      const Y = 0.299 * R + 0.587 * G + 0.114 * B;
+      let amp = g * (0.55 + 1.8 * Y * (1 - Y));
+      if (protect) amp *= 1 - 0.5 * protect[i];
+      const l = L[i], c1 = 0.25 * C1[i], c2 = 0.25 * C2[i];
+      const v0 = R + amp * (l + c1), v1 = G + amp * (l - 0.5 * c1 + c2), v2 = B + amp * (l - 0.5 * c1 - c2);
+      out[i * 3] = v0 < 0 ? 0 : v0 > 1 ? 1 : v0;
+      out[i * 3 + 1] = v1 < 0 ? 0 : v1 > 1 ? 1 : v1;
+      out[i * 3 + 2] = v2 < 0 ? 0 : v2 > 1 ? 1 : v2;
+      if ((i & 262143) === 0) await yieldNow();
+    }
+    return out;
+  }
+
+  window.UnblurifyRefine = { naturalTexture: naturalTexture, toYCC: toYCC, fromYCC: fromYCC, inspectPixels: inspectPixels, consistency: consistency, fidelityLock: fidelityLock, fidelityLock2: fidelityLock2, fidelityLockGuided: fidelityLockGuided, guidedFilter: guidedFilter, boxMean: boxMean, deblurRL: deblurRL, minMaxPlane: minMaxPlane, sharpen: sharpen, sharpness: sharpness };
 })();
