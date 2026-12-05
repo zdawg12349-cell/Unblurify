@@ -1022,14 +1022,25 @@
   // ---------------- unblur (second full pass) ----------------
   const UNBLUR_STAGES = [
     ['True-detail mapping', 'Shrinks the finished picture to the size where every pixel is crisp'],
-    ['Neural re-reconstruction', 'The 34-layer network rebuilds every pixel again from that clean version, at full noise cleanup'],
+    ['Neural re-reconstruction', 'The network rebuilds every pixel again from that clean version'],
     ['Fidelity lock', 'Guided back-projection against your original keeps colours and shapes true'],
+    ['Natural texture', 'Fine real-photo grain so it looks like a real photo, not a painting'],
     ['Final verification', 'Measures edge sharpness and encodes the image']
   ];
   /** The finished picture is shrunk by f (to where it is pixel-sharp) and rebuilt by the network back to full size. */
+  //  Ultra: a gentle shrink (about scale x 0.4, kept within ~12 minutes of GPU time) rebuilt by the Ultra network;
+  //  Standard: a stronger shrink rebuilt by the compact network at full noise cleanup.
   function unblurPlan(r) {
+    const sel = $('modelSel').value, engine = getEngine();
+    const ultra = window.UnblurifyUltra && sel !== 'standard' && (r.ultra != null ? r.ultra : useUltra(r.option));
+    if (ultra) {
+      let f = Math.max(1.6, Math.min(2.5, r.option.scale * 0.4));
+      const sp = engine.kind === 'gpu' ? ultraSpeed() : null;
+      if (sp && sel !== 'ultra') { const maxPx = 720 * sp / 1.3; if (r.w * r.h / (f * f) > maxPx) f = Math.sqrt(r.w * r.h / maxPx); }
+      if (f <= 3.2) return { mode: 'ultra', f: f, pw: Math.max(16, Math.round(r.w / f)), ph: Math.max(16, Math.round(r.h / f)) };
+    }
     const f = Math.max(1.6, Math.min(3, r.option.scale * 0.67));
-    return { f: f, pw: Math.max(16, Math.round(r.w / f)), ph: Math.max(16, Math.round(r.h / f)) };
+    return { mode: 'standard', f: f, pw: Math.max(16, Math.round(r.w / f)), ph: Math.max(16, Math.round(r.h / f)) };
   }
   function unblurSeconds(r) {
     const s = state.scan;
@@ -1037,7 +1048,8 @@
     const p = unblurPlan(r), engine = getEngine();
     let sp = engine.kind === s.engineKind ? s.speed : s.speed / (engine.kind === 'cpu' ? 20 : 0.05);
     if (engine.kind === 'cpu') sp *= (engine.threads || 1) * 0.85;
-    return p.pw * p.ph * 1.25 / sp + r.w * r.h * 1.5e-6 + 1;
+    if (p.mode === 'ultra') sp *= ULTRA_RATIO;
+    return p.pw * p.ph * 1.3 / sp + r.w * r.h * 2e-6 + (p.mode === 'ultra' ? 4 : 1);
   }
   function setResultView(view) {
     const r = state.result, v = r.variants[view];
@@ -1049,7 +1061,7 @@
   async function runUnblur() {
     const r = state.result;
     if (!r || state.busy) return;
-    if (!r.variants) r.variants = { base: { rgb: r.rgb, consistency: r.consistency, gain: r.gain, edgeX: r.edgeX, blurUp: r.blurUp, blurPlain: r.blurPlain } };
+    if (!r.variants) r.variants = { base: { rgb: r.rgb, clean: r.clean || r.rgb, consistency: r.consistency, gain: r.gain, edgeX: r.edgeX, blurUp: r.blurUp, blurPlain: r.blurPlain } };
     if (r.variants.unblur) { setResultView('unblur'); return; }
     state.busy = true;
     const abort = { aborted: false };
@@ -1076,33 +1088,37 @@
       let engine = getEngine();
       log('Unblur: second full pass over all ' + N.toLocaleString() + ' pixels of the ' + r.option.title + ' result on ' + engine.renderer, 'hi');
       st.set(0, 'run');
-      let small = RS.resampleRGB(r.variants.base.rgb, r.w, r.h, p.pw, p.ph, 'box');
+      const baseClean = r.variants.base.clean;
+      let small = RS.resampleRGB(baseClean, r.w, r.h, p.pw, p.ph, 'box');
       for (let i = 0; i < small.length; i++) small[i] = small[i] < 0 ? 0 : small[i] > 1 ? 1 : small[i];
       log('True-detail map: ' + r.w + '×' + r.h + ' averaged down ' + p.f.toFixed(2) + '× to ' + p.pw + '×' + p.ph + ', where the reconstructed detail is pixel-sharp and grain averages out');
       st.set(0, 'done'); setProg(0.02);
 
       st.set(1, 'run');
+      let ultra = p.mode === 'ultra';
       setModel(engine, 1.0);
-      log('Network set to full noise cleanup; rebuilding ' + (16 * p.pw * p.ph).toLocaleString() + ' pixels from ' + (p.pw * p.ph).toLocaleString());
+      log((ultra ? 'Ultra network (Real-ESRGAN x4plus)' : 'Compact network at full noise cleanup') + ': rebuilding ' + (16 * p.pw * p.ph).toLocaleString() + ' pixels from ' + (p.pw * p.ph).toLocaleString());
+      st.note(1, ultra ? 'Ultra network · 23 RRDB blocks' : 'Compact network · full noise cleanup');
       nnStart = performance.now();
       let tiles = 0;
-      const runNN = (eng) => eng.upscale({ data: small, w: p.pw, h: p.ph }, { w: r.w, h: r.h }, {
-        signal: abort,
+      const runNN = (eng) => (ultra ? window.UnblurifyUltra : eng).upscale({ data: small, w: p.pw, h: p.ph }, { w: r.w, h: r.h }, {
+        signal: abort, forceCPU: eng.kind === 'cpu',
         onProgress: (f, info) => { nnFrac = f; st.prog(1, f); setProg(0.02 + f * 0.9); if (info.layer % 8 === 0 || info.layer === 1) st.note(1, 'Tile ' + Math.min(info.tiles, info.tile + 1) + '/' + info.tiles + ' · layer ' + info.layer + '/' + info.layers); },
         onTile: (x, y, w, h, rgbT) => { tiles++; actx.putImageData(toImageData(rgbT, w, h, null), x, y); log('Tile ' + tiles + ' rebuilt → ' + w + '×' + h + ' px at (' + x + ', ' + y + ')'); }
       });
       let out;
       try { out = await runNN(engine); }
       catch (e) {
-        if (e.message === 'Cancelled' || engine.kind === 'cpu') throw e;
-        log('GPU failed (' + e.message + ') → switching to CPU engine', 'warn');
-        state.gpu = null; engine = getEngine(); setModel(engine, 1.0);
+        if (e.message === 'Cancelled' || (engine.kind === 'cpu' && !ultra)) throw e;
+        if (ultra) { log('Ultra network failed (' + e.message + ') → using the compact network', 'warn'); ultra = false; }
+        else { log('GPU failed (' + e.message + ') → switching to CPU engine', 'warn'); state.gpu = null; engine = getEngine(); }
+        setModel(engine, 1.0);
         nnStart = performance.now();
         out = await runNN(engine);
       }
       small = null;
       if (r.faceSkin && r.faces) { // the face was already rebuilt by the face network: keep its natural skin texture, take the cleanup on hair and edges
-        const base = r.variants.base.rgb, sk = r.faceSkin;
+        const base = baseClean, sk = r.faceSkin;
         for (let i = 0; i < N; i++) { const a = 0.7 * sk[i]; if (a > 0.002) for (let c = 0; c < 3; c++) out[i * 3 + c] = out[i * 3 + c] * (1 - a) + base[i * 3 + c] * a; }
         log('Face skin, eyes and lips kept 70% from the face network so they stay natural; hair and everything else fully rebuilt');
       }
@@ -1120,7 +1136,7 @@
       } else st.set(2, 'skip');
       setProg(0.96);
 
-      st.set(3, 'run');
+      st.set(4, 'run');
       for (let i = 0; i < out.length; i++) if (!(out[i] >= 0 && out[i] <= 1)) out[i] = out[i] > 0.5 ? 1 : 0;
       const cons = RF.consistency(out, r.w, r.h, img.rgb, img.w, img.h).psnr;
       const plain = RS.resampleRGB(img.rgb, img.w, img.h, r.w, r.h, 'lanczos3');
@@ -1131,10 +1147,18 @@
       const edgeX = bUp && bPlain ? bPlain / bUp : null;
       if (edgeX) log('Edge blur radius: ' + bUp.toFixed(2) + ' px (before unblur ' + (r.variants.base.blurUp || 0).toFixed(2) + ' px, normal resize ' + bPlain.toFixed(2) + ' px) → edges ' + edgeX.toFixed(2) + '× sharper than a normal resize', 'ok');
       log('Matches original (shrunk back down): ' + cons.toFixed(2) + ' dB PSNR');
-      st.set(3, 'done'); setProg(1);
+      const tx = +$('txRange').value / 100;
+      let shown = out;
+      if (tx > 0) {
+        st.set(3, 'run');
+        shown = await RF.naturalTexture(out, r.w, r.h, tx, r.faceMask);
+        log('Natural texture: fine real-photo grain added', 'ok');
+        st.set(3, 'done');
+      } else st.set(3, 'skip');
+      st.set(4, 'done'); setProg(1);
       const secs = (performance.now() - t0) / 1000;
       log('Unblur done in ' + fmtTime(secs), 'ok');
-      r.variants.unblur = { rgb: out, consistency: cons, gain: gain, edgeX: edgeX, blurUp: bUp, blurPlain: bPlain, secs: secs };
+      r.variants.unblur = { rgb: shown, clean: out, consistency: cons, gain: gain, edgeX: edgeX, blurUp: bUp, blurPlain: bPlain, secs: secs };
       clearInterval(timer);
       await sleep(300);
       setResultView('unblur');
