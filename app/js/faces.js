@@ -395,8 +395,8 @@
     const log = ctx.log || (() => {});
     const sx = tw / src.w, sy = th / src.h;
     const faces = ctx.faces.filter((f) => !f.skip);
-    const weight = new Float32Array(tw * th);
-    if (!faces.length) return { mask: weight, restored: 0, previews: [] };
+    const weight = new Float32Array(tw * th), skin = new Float32Array(tw * th);
+    if (!faces.length) return { mask: weight, skin: skin, restored: 0, previews: [] };
     log('Loading the face networks (detector, parser, restorer)...');
     const TG = await window.UnblurifyNets.load('gfpgan', (f, mb, tot) => ctx.onLoad && ctx.onLoad('face restorer', f, mb, tot));
     const TB = await window.UnblurifyNets.load('bisenet', (f, mb, tot) => ctx.onLoad && ctx.onLoad('face parser', f, mb, tot));
@@ -441,12 +441,15 @@
       // soft mask in crop space
       let m = new Float32Array(FACE * FACE);
       const paste = new Set(PASTE);
-      for (let i = 0; i < m.length; i++) m[i] = paste.has(labels[i]) ? 1 : 0;
+      let ms = new Float32Array(FACE * FACE); // the face itself, without hair
+      for (let i = 0; i < m.length; i++) { m[i] = paste.has(labels[i]) ? 1 : 0; ms[i] = m[i] && labels[i] !== 17 ? 1 : 0; }
       m = gaussMask(m, FACE, FACE, 11); m = gaussMask(m, FACE, FACE, 11);
+      ms = gaussMask(ms, FACE, FACE, 11); ms = gaussMask(ms, FACE, FACE, 11);
       for (let y = 0; y < FACE; y++) for (let x = 0; x < FACE; x++) {
         const i = y * FACE + x;
         if (y < 10 || x < 10 || y >= FACE - 10 || x >= FACE - 10) m[i] = 0;
         else m[i] *= crop.valid[i] > 0.999 ? 1 : 0;
+        ms[i] = Math.min(ms[i], m[i]);
       }
       // super-resolve the rebuilt face to the output scale
       let face = locked, fs = FACE;
@@ -484,6 +487,8 @@
           const o = (v * tw + u) * 3;
           for (let c = 0; c < 3; c++) out[o + c] = out[o + c] * (1 - a) + Math.min(1, Math.max(0, px[c])) * a;
           weight[v * tw + u] = Math.max(weight[v * tw + u], a);
+          const as = (ms[y0 * FACE + x0] * (1 - fx) + ms[y0 * FACE + x1] * fx) * (1 - fy) + (ms[y1 * FACE + x0] * (1 - fx) + ms[y1 * FACE + x1] * fx) * fy;
+          skin[v * tw + u] = Math.max(skin[v * tw + u], as);
         }
         if ((v & 63) === 0) await yieldNow();
       }
@@ -491,7 +496,7 @@
       done++;
       if (ctx.onProgress) ctx.onProgress(done / faces.length);
     }
-    return { mask: weight, restored: done, previews: previews };
+    return { mask: weight, skin: skin, restored: done, previews: previews };
   }
 
   window.UnblurifyFaces = {

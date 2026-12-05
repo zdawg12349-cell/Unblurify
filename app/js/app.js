@@ -785,7 +785,7 @@
 
       // 6. face restoration
       const faces = activeFaces();
-      let faceMask = null, facesDone = 0;
+      let faceMask = null, faceSkin = null, facesDone = 0;
       if (faces.length) {
         st.set(5, 'run'); phase('face');
         const F = window.UnblurifyFaces;
@@ -803,7 +803,7 @@
               return engine.upscale({ data: rgb512, w: 512, h: 512 }, { w: size, h: size }, { signal: abort });
             }
           });
-          faceMask = r.mask; facesDone = r.restored;
+          faceMask = r.mask; faceSkin = r.skin; facesDone = r.restored;
           const ex = F.executor();
           if (ex.clearPool) ex.clearPool();
           actx.putImageData(toImageData(up, o.w, o.h, null), 0, 0);
@@ -925,7 +925,7 @@
       st.set(10, 'done'); setProg(1);
       const secs = (performance.now() - t0) / 1000;
       log('Done in ' + fmtTime(secs), 'ok');
-      state.result = { rgb: up, w: o.w, h: o.h, option: o, secs: secs, consistency: cons, gain: gain, edgeX: edgeX, blurUp: bUp, blurPlain: bPlain, alpha: alphaUp, view: 'base', faces: facesDone, texts: boxes.filter(b => b.match && b.match.ok).length, engine: engine.renderer };
+      state.result = { rgb: up, w: o.w, h: o.h, option: o, secs: secs, consistency: cons, gain: gain, edgeX: edgeX, blurUp: bUp, blurPlain: bPlain, alpha: alphaUp, faceMask: faceMask, faceSkin: faceSkin, view: 'base', faces: facesDone, texts: boxes.filter(b => b.match && b.match.ok).length, engine: engine.renderer };
       clearInterval(timer);
       await sleep(400);
       showDone();
@@ -1058,6 +1058,11 @@
         out = await runNN(engine);
       }
       small = null;
+      if (r.faceSkin && r.faces) { // the face was already rebuilt by the face network: keep its natural skin texture, take the cleanup on hair and edges
+        const base = r.variants.base.rgb, sk = r.faceSkin;
+        for (let i = 0; i < N; i++) { const a = 0.7 * sk[i]; if (a > 0.002) for (let c = 0; c < 3; c++) out[i * 3 + c] = out[i * 3 + c] * (1 - a) + base[i * 3 + c] * a; }
+        log('Face skin, eyes and lips kept 70% from the face network so they stay natural; hair and everything else fully rebuilt');
+      }
       log('Re-reconstruction finished in ' + ((performance.now() - nnStart) / 1000).toFixed(1) + ' s', 'ok');
       st.set(1, 'done');
       if (abort.aborted) throw new Error('Cancelled');
@@ -1065,7 +1070,9 @@
       st.set(2, 'run');
       const fl = +$('flRange').value / 100;
       if (fl > 0) {
-        out = await RF.fidelityLockGuided(out, r.w, r.h, img.rgb, img.w, img.h, fl * 0.6, 2, null, (it) => { st.prog(2, (it + 1) / 2); log('Guided back-projection pass ' + (it + 1) + '/2'); });
+        let wm = null;
+        if (r.faceMask) { wm = new Float32Array(N); for (let i = 0; i < N; i++) wm[i] = 1 - 0.75 * r.faceMask[i]; }
+        out = await RF.fidelityLockGuided(out, r.w, r.h, img.rgb, img.w, img.h, fl * 0.6, 2, wm, (it) => { st.prog(2, (it + 1) / 2); log('Guided back-projection pass ' + (it + 1) + '/2'); });
         st.set(2, 'done');
       } else st.set(2, 'skip');
       setProg(0.96);
