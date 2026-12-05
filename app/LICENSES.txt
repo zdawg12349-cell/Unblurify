@@ -1,8 +1,8 @@
 UNBLURIFY - THIRD-PARTY LICENSES
 ================================
 
-1) AI MODEL: Real-ESRGAN (realesr-general-x4v3, realesr-general-wdn-x4v3)
-   https://github.com/xinntao/Real-ESRGAN  - weights embedded in js/weights.js
+1) AI MODEL: Real-ESRGAN (realesr-general-x4v3, realesr-general-wdn-x4v3, RealESRGAN_x4plus)
+   https://github.com/xinntao/Real-ESRGAN  - weights embedded in js/weights.js and js/nets/rrdb*.js
 
 BSD 3-Clause License
 

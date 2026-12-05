@@ -30,8 +30,10 @@ WHAT THE UPGRADE DOES (all real, nothing is faked)
   1. Pixel mapping           - every pixel split into brightness + colour planes
   2. Deep pixel inspection   - each pixel classed as flat / texture / edge, edge directions found
   3. Noise profile & AI tune - two neural networks are blended to suit this photo's noise and blur
-  4. Neural reconstruction   - a 34-layer neural network (Real-ESRGAN, 1.2 million learned weights)
-                               creates 16 new pixels for every original pixel, on your GPU
+  4. Neural reconstruction   - a neural network creates 16 new pixels for every original pixel, on
+                               your GPU. "Ultra" (Real-ESRGAN x4plus, 16.7 million weights) gives the
+                               cleanest, smoothest edges and logos; "Standard" (34 layers, 1.2 million
+                               weights) is much faster. Auto picks Ultra when your GPU can manage it.
   5. Resolution mapping      - the result is fitted to the exact size you picked (anti-ringing Lanczos)
   6. Face restoration        - every face is lined up using its eyes, nose and mouth, rebuilt by a
                                face network (GFPGAN, ~70 million weights), warped back so eyelids,
@@ -48,7 +50,9 @@ WHAT THE UPGRADE DOES (all real, nothing is faked)
   9. Edge refinement         - optional extra sharpening (off by default)
  10. Text reconstruction     - your typed text is drawn razor-sharp in the matched font, after the
                                blurry letters underneath are erased
- 11. Final verification      - quality numbers are measured and the image is built
+ 11. Natural texture         - fine real-photo grain, so fabric, walls and skin look like a real
+                               high-resolution photo instead of a smooth painting (slider)
+ 12. Final verification      - quality numbers are measured and the image is built
 
 HOW LONG IT TAKES
   It is as fast as your computer allows. With a normal graphics chip a 480p photo takes

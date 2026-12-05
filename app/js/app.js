@@ -551,7 +551,7 @@
   }
 
   // Ultra network (RRDB x4plus) speed relative to the compact network, measured on the same GPU
-  const ULTRA_RATIO = 1 / 14;
+  const ULTRA_RATIO = 1 / 20;
   function ultraSpeed() { const s = state.scan; return s && s.speed ? s.speed * ULTRA_RATIO : null; }
   /** Whether this upgrade uses the Ultra network (Auto: on the GPU when the network part stays under ~8 minutes). */
   function useUltra(opt) {
@@ -863,7 +863,7 @@
         const AZ = window.UnblurifyAnalyze, yUp = AZ.luminance(up, N);
         await window.UnblurifyGL.yieldNow();
         const left = AZ.psfSigma(yUp, o.w, o.h, AZ.sobel(yUp, o.w, o.h)).sigma;
-        const TARGET = 0.75; // what a crisp photo measures at its own resolution (natural softness is not blur)
+        const TARGET = ultra ? 0.62 : 0.75; // what a crisp photo measures at its own resolution (natural softness is not blur); Ultra output is clean enough to go a bit further
         if (left != null) {
           sig = Math.min(6, Math.sqrt(Math.max(0, left * left - TARGET * TARGET)));
           log('Blur left after the network: edge radius ' + left.toFixed(2) + ' px (sharp target ' + TARGET + ' px)' + (sig >= 0.3 ? ' → deconvolving the remaining ' + sig.toFixed(2) + ' px' : ' → already sharp, no deconvolution needed'));
@@ -887,7 +887,8 @@
       // 8. fidelity lock
       phase('post');
       st.set(7, 'run');
-      const fl = +$('flRange').value / 100;
+      // the Ultra network already keeps colours faithful: a lighter lock avoids feeding the original's JPEG colour smudges back in
+      const fl = +$('flRange').value / 100 * (ultra ? 0.35 : 1);
       if (fl > 0) {
         let wmap = null;
         if (faceMask) { wmap = new Float32Array(N); for (let i = 0; i < N; i++) wmap[i] = 1 - 0.75 * faceMask[i]; }
@@ -1131,7 +1132,7 @@
       if (fl > 0) {
         let wm = null;
         if (r.faceMask) { wm = new Float32Array(N); for (let i = 0; i < N; i++) wm[i] = 1 - 0.75 * r.faceMask[i]; }
-        out = await RF.fidelityLockGuided(out, r.w, r.h, img.rgb, img.w, img.h, fl * 0.6, 2, wm, (it) => { st.prog(2, (it + 1) / 2); log('Guided back-projection pass ' + (it + 1) + '/2'); });
+        out = await RF.fidelityLockGuided(out, r.w, r.h, img.rgb, img.w, img.h, fl * (ultra ? 0.3 : 0.6), 2, wm, (it) => { st.prog(2, (it + 1) / 2); log('Guided back-projection pass ' + (it + 1) + '/2'); });
         st.set(2, 'done');
       } else st.set(2, 'skip');
       setProg(0.96);
